@@ -47,11 +47,11 @@ grant execute on function public.bot_read_question(public.bot_readings) to servi
 create or replace function public.bot_read_start(p_actor bigint,p_job bigint,p_thread uuid,p_new boolean,p_inline boolean,p_seed jsonb,p_jpeg text)
 returns jsonb language plpgsql security invoker set search_path=public,pg_temp as $$
 declare m jsonb; a app_users; d bot_readings; prior bot_readings; legacy bot_intakes; co uuid;
- raw text; additions text:=''; base jsonb:='{}'; src text; acknowledged text; root_id bigint:=p_job; has_reader boolean;
+ voice_text text; raw text; additions text:=''; base jsonb:='{}'; src text; acknowledged text; root_id bigint:=p_job; has_reader boolean;
 begin
  perform pg_advisory_xact_lock(p_actor);
  select * into strict a from app_users where tg_id=p_actor and active;
- select payload->'message' into strict m from bot_jobs where id=p_job and actor_id=p_actor;
+ select payload->'message',transcript into strict m,voice_text from bot_jobs where id=p_job and actor_id=p_actor;
  if m#>>'{chat,type}' is distinct from 'private' or m#>>'{chat,id}' is distinct from p_actor::text or m#>>'{from,id}' is distinct from p_actor::text then raise exception 'invalid_message'; end if;
  if m?'voice' and (coalesce((m#>>'{voice,duration}')::int,0) not between 1 and 120 or coalesce((m#>>'{voice,file_size}')::bigint,0) not between 0 and 8388608 or coalesce(m#>>'{voice,file_id}','')='') then raise exception 'invalid_voice'; end if;
  if p_thread is null then
@@ -68,7 +68,7 @@ begin
  if p_thread is null then select * into legacy from bot_intakes where company_id=co and user_id=p_actor for update; end if;
  if p_new and prior.state='editing' and (m?'forward_origin' or m?'forward_from' or m?'forward_date') and coalesce(m->>'text','') !~* '^/new([[:space:]]|@|$)' then p_new:=false; end if;
  if not p_new and p_thread is null and prior.job_id is null and legacy.user_id is null then return '{"handled":false}'; end if;
- raw:=left(regexp_replace(coalesce(m->>'text',m->>'caption',''),'^/new(@[a-zA-Z0-9_]+)?([[:space:]]+|$)','','i'),4096);
+ raw:=left(regexp_replace(coalesce(case when m?'voice' then voice_text end,m->>'text',m->>'caption',''),'^/new(@[a-zA-Z0-9_]+)?([[:space:]]+|$)','','i'),4096);
  if length(trim(raw))=0 and not m?'voice' then return '{"handled":false}'; end if;
  if not has_reader and not p_inline then return jsonb_build_object('handled',false,'offline',true); end if;
  if prior.job_id is not null then
@@ -99,15 +99,15 @@ end $$;
 
 create or replace function public.bot_read_claim(p_company uuid)
 returns jsonb language plpgsql security invoker set search_path=public,pg_temp as $$
-declare d bot_readings; m jsonb;
+declare d bot_readings; m jsonb; voice_text text;
 begin
  select * into d from bot_readings q where company_id=p_company and state='waiting' and retry_at<=now() and bot_read_allowed(q)
  and exists(select 1 from bot_session_companies where company_id=p_company) order by retry_at,job_id limit 1 for update skip locked;
  if not found then return null; end if;
  update bot_readings set lease=gen_random_uuid(),retry_at=now()+interval '10 minutes' where job_id=d.job_id returning * into d;
- select payload->'message' into m from bot_jobs where id=d.job_id;
+ select payload->'message',transcript into m,voice_text from bot_jobs where id=d.job_id;
  return jsonb_build_object('task',case when d.thread_id is null then 'lead' else 'supplier' end,'job_id',d.job_id::text,'lease',d.lease,
- 'kind',case when m?'voice' then 'voice' else 'text' end,'source',d.source,'corrections',d.additions,'previous',d.fields,'previous_summary',d.summary,'question',bot_read_question(d));
+ 'kind',case when m?'voice' and nullif(voice_text,'') is null then 'voice' else 'text' end,'source',d.source,'corrections',d.additions,'previous',d.fields,'previous_summary',d.summary,'question',bot_read_question(d));
 end $$;
 
 create or replace function public.bot_read_audio_ref(p_job bigint,p_lease uuid)
@@ -176,7 +176,7 @@ end $$;
 
 create or replace function public.bot_read_finish(p_job bigint,p_lease uuid,p_summary text,p_fields jsonb,p_question text default '')
 returns uuid language plpgsql security invoker set search_path=public,pg_temp as $$
-declare d bot_readings; facts jsonb; msg text; buttons jsonb; prompt text; missing text; lead boolean;
+declare d bot_readings; facts jsonb; msg text; voice_text text; buttons jsonb; prompt text; missing text; lead boolean;
 begin
  select * into strict d from bot_readings where job_id=p_job and lease=p_lease for update;
  if d.state in ('ready','editing','confirmed','cancelled') then return d.revision; end if;
@@ -190,6 +190,10 @@ begin
  end if;
  prompt:=coalesce(nullif(trim(p_question),''),case when missing is not null then 'Уточните одним сообщением: '||missing||'.' when facts->>'kind'='unintelligible' then 'Повторите сообщение текстом или голосом.' end,'');
  msg:=case when lead then 'Правильно понял заявку?' else 'Правильно понял ваш ответ?' end;
+ select transcript into voice_text from bot_jobs where id=p_job and (payload->'message')?'voice';
+ if nullif(trim(voice_text),'') is not null then
+  msg:=msg||E'\n\nРасшифровка\n'||left(voice_text,600)||case when length(voice_text)>600 then '…' else '' end;
+ end if;
  if not lead then msg:=msg||E'\n\n'||p_summary; end if;
  if bot_read_lines(facts)<>'' then msg:=msg||E'\n\n'||bot_read_lines(facts); end if;
  if prompt<>'' then msg:=msg||E'\n\n'||prompt; end if;

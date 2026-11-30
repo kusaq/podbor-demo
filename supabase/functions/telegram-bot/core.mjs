@@ -19,19 +19,30 @@ export class BotEngine{
    const list=data.match(/^nav:(requests|threads):(\d{1,5})$/);
    if(list){if(list[1]==='threads'||actor.role==='supplier')await this.p.threads(actor,Number(list[2]));else await this.p.requests(actor,Number(list[2]));return;}
    if(/^(leadpick|leadpage):/.test(data)){const [act,id,index]=data.split(':');if(UUID.test(id)&&/^\d{1,6}$/.test(index)&&actor.role!=='supplier')await this.p.intakeRoute(actor,job.id,id,act==='leadpick'?'toggle':'page',Number(index));return;}if(/^(leadok|leadno):/.test(data)){const [action,id]=data.split(':');if(UUID.test(id)&&actor.role!=='supplier')await this.p.intakeDecision(actor,job.id,id,action==='leadok');return;}if(/^(confirm|cancel):/.test(data)){const [action,id]=data.split(':');if(!UUID.test(id))return;await this.p.decide(actor,id,action==='confirm');return;}if(data.startsWith('addpic:')){const id=data.slice(7);if(UUID.test(id)&&actor.role==='supplier')await this.p.attachPhotos(actor,id);return;}if(data.startsWith('review:')){const id=data.slice(7);if(UUID.test(id)&&actor.role!=='supplier')await this.p.reviewSupplier(actor,id);return;}if(data.startsWith('request:')){const id=data.slice(8);if(!UUID.test(id))return;await this.p.selectRequest(actor,id);return;}if(data.startsWith('thread:')){const id=data.slice(7);if(!UUID.test(id))return;await this.p.selectThread(actor,id);return;}return;}
-  const m=u.message;if(!m)return;const original=m.text||m.caption||'';if(/^\/(start|help)(?:@\w+)?$/.test(original.trim())){await this.p.help(actor);return;}
+  let m=u.message;if(!m)return;let original=m.text||m.caption||'';if(/^\/(start|help)(?:@\w+)?$/.test(original.trim())){await this.p.help(actor);return;}
   if(/^\/requests(?:@\w+)?$/.test(original.trim())){await this.p.requests(actor);return;}
   if(/^\/threads(?:@\w+)?$/.test(original.trim())){await this.p.threads(actor);return;}
   if(m.voice&&(!m.voice.file_id||!Number.isInteger(m.voice.duration)||m.voice.duration<1||m.voice.duration>120||m.voice.file_size>8388608)){
    await this.p.notice(actor,'Пришлите голосовое до двух минут или напишите текстом.');return;
   }
-  if(actor.role!=='supplier'&&this.p.readMessage&&(m.text||m.caption||m.voice)&&await this.p.readMessage(actor,m,job.id))return;
-  if(m.voice&&actor.role!=='supplier'){await this.p.notice(actor,'Для команды менеджера пришлите сообщение текстом.');return;}
-  if(actor.role!=='supplier'&&m.text&&this.p.intakeMessage&&await this.p.intakeMessage(actor,m,job.id))return;
   if(actor.role==='supplier'&&!await this.p.hasThread(actor,m.reply_to_message?.message_id,m.media_group_id)){await this.p.threads(actor);return;}
+  const hostedVoice = m.voice && this.p.transcribeVoice;
+  if (hostedVoice) {
+    try {
+      original = job.transcript || await this.p.transcribeVoice(m.voice.file_id);
+      if (!job.transcript) await this.p.saveTranscript(job.id, actor, original);
+      m = { ...m, text: original };
+    } catch {
+      await this.p.notice(actor,'Не удалось расшифровать голосовое. Запишите его ещё раз или пришлите текст.');
+      return;
+    }
+  }
+  if(actor.role!=='supplier'&&this.p.readMessage&&(m.text||m.caption||m.voice)&&await this.p.readMessage(actor,m,job.id))return;
+  if(m.voice&&!hostedVoice&&actor.role!=='supplier'){await this.p.notice(actor,'Для команды менеджера пришлите сообщение текстом.');return;}
+  if(actor.role!=='supplier'&&m.text&&this.p.intakeMessage&&await this.p.intakeMessage(actor,m,job.id))return;
   if(actor.role==='supplier'&&this.p.readMessage&&(original.trim()||m.voice)&&await this.p.readMessage(actor,m,job.id))return;
   if(actor.role!=='supplier'&&m.reply_to_message)await this.p.hasThread(actor,m.reply_to_message.message_id);
-  if(m.voice){
+  if(m.voice&&!hostedVoice){
    if(!m.voice.file_id||!Number.isInteger(m.voice.duration)||m.voice.duration<1||m.voice.duration>120||m.voice.file_size>8388608){
     await this.p.notice(actor,'Пришлите голосовое до 2 минут и 8 МБ или напишите ответ текстом.');return;
    }
@@ -50,7 +61,7 @@ export class BotEngine{
   if(this.p.isTextCommandAvailable===false){
    await this.p.help(actor);return;
   }
-  await this.p.saveTranscript(job.id,actor,text);
+  if(!hostedVoice)await this.p.saveTranscript(job.id,actor,text);
   if(actor.role==='supplier')return;
   const intent=validateIntent(await this.p.understand(text,actor));
   if(intent.action==='unknown'){await this.p.notice(actor,intent.question||'Уточните действие: создать заявку, обновить, написать поставщику или собрать КП.');return;}

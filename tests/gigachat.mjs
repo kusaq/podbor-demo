@@ -6,7 +6,7 @@ let tokens = 0, chats = 0, rejectToken = false;
 let reply = { message: { content: '{"fields":{}}' }, finish_reason: 'stop' };
 let responseStatus = 200;
 const pauses = [];
-const complete = createGigaChat({
+const {complete} = createGigaChat({
   key: 'test-key', now: () => time, wait: async ms => { pauses.push(ms); },
   send: async (url, options) => {
     assert.equal(options.method, 'POST');
@@ -69,10 +69,36 @@ assert.deepEqual((await complete('Черновик', { task: 'lead', source: 'Х
   { gearbox: 'Автомат', drive: 'Полный' });
 
 let oauthCalls = 0;
-const badKey = createGigaChat({ key: 'wrong', send: async () => {
+const {complete: badKey} = createGigaChat({ key: 'wrong', send: async () => {
   oauthCalls++;
   return Response.json({ detail: 'sensitive contents' }, { status: 401 });
 } });
 for (let n = 0; n < 2; n++) await assert.rejects(() => badKey('', {}), { message: 'gigachat_oauth_401' });
 assert.equal(oauthCalls, 2);
 console.log('PASS GigaChat OAuth, concurrent renewal, expiry, 401 recovery, rate limit, incomplete and invalid responses');
+
+const fileId = 'acb818ad-6471-44fa-aa6a-0fdc63020511';
+let speechResult = 'Доставка отдельно.', uploads = 0, deletes = 0;
+const speaker = createGigaChat({key: 'test', send: async (url, options) => {
+  if (url.endsWith('/oauth')) return Response.json({access_token:'test',expires_at:Date.now()+1800000});
+  if (url.endsWith('/files')) {
+    uploads++;
+    assert.equal(options.body.get('purpose'),'general');
+    const file = options.body.get('file');
+    assert.equal(file.type,'audio/x-ogg');
+    assert.equal(await file.text(),'OggSfixture');
+    return Response.json({id:fileId});
+  }
+  if (url.endsWith('/' + fileId + '/delete')) { deletes++; return new Response(null,{status:204}); }
+  assert.equal(url,'https://api.giga.chat/v1/chat/completions');
+  const {messages} = JSON.parse(options.body);
+  assert.deepEqual(messages[1].attachments,[fileId]);
+  return Response.json({choices:[{message:{content:speechResult},finish_reason:'stop'}]});
+}});
+const ogg = new TextEncoder().encode('OggSfixture');
+assert.equal(await speaker.transcribe(ogg),'Доставка отдельно.');
+speechResult = '[тишина]';
+await assert.rejects(()=>speaker.transcribe(ogg),/gigachat_unreadable_voice/);
+assert.equal(uploads,2);
+assert.equal(deletes,2);
+console.log('PASS private Ogg upload, attachment transcription, silent recording and cleanup');

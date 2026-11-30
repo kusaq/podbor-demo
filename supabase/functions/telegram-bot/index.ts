@@ -24,7 +24,7 @@ async function actor(id:any){return result(db.from('app_users').select('tg_id,na
 async function tg(method:string,data:any){const response=await fetch('https://api.telegram.org/bot'+BOT+'/'+method,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(30000)});const j=await response.json();if(!response.ok||!j.ok)throw Error('telegram_'+(j.error_code||response.status));return j.result;}
 async function ai(path:string,body:any){if(!openAIKey)throw Error('ai_not_configured');const form=body instanceof FormData;const r=await fetch('https://api.openai.com/v1/'+path,{method:'POST',headers:{authorization:'Bearer '+openAIKey,...(form?{}:{'content-type':'application/json'})},body:form?body:JSON.stringify(body),signal:AbortSignal.timeout(45000)});if(!r.ok)throw Error('ai_'+r.status);return r.json();}
 async function aiJSON(system:string,input:any){
- if(gigaChat)return gigaChat(system,input);
+ if(gigaChat)return gigaChat.complete(system,input);
  const j=await ai('chat/completions',{model:env('BOT_REASONING_MODEL')||'gpt-4.1-mini',temperature:0,max_tokens:2200,response_format:{type:'json_object'},messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(input)}]});return JSON.parse(j.choices?.[0]?.message?.content||'null');}
 async function queue(chat:any,body:any,extra:any={}){const r=await db.from('bot_outbox').insert({chat_id:chat,body,...extra});if(r.error&&!(extra.dedupe_key&&r.error.code==='23505'))throw Error('outbox_error');}
 async function context(a:any){let c=await result(db.from('bot_context').select('*').eq('user_id',a.tg_id).maybeSingle());if(!c)return {};
@@ -118,7 +118,7 @@ async function readMessage(a:any,m:any,job:number,forceNew=false){
   prepared=structuredReply(text,access.model);
  }
  const jpeg=lead?null:await supplierPhoto(m);
- const args={p_actor:a.tg_id,p_job:job,p_thread:thread,p_new:fresh,p_seed:seed,p_jpeg:jpeg,p_inline:!m.voice&&(!!AI||!!prepared)};
+ const args={p_actor:a.tg_id,p_job:job,p_thread:thread,p_new:fresh,p_seed:seed,p_jpeg:jpeg,p_inline:(!m.voice||!!m.text)&&(!!AI||!!prepared)};
  let work=await rpc('bot_read_start',args);
  if(lead&&!work.handled&&!work.offline&&!fresh&&(!AI||m.voice)&&!(await context(a)).request_id){
   args.p_new=true;work=await rpc('bot_read_start',args);
@@ -198,6 +198,7 @@ const ports:any={
  actor,
  help:mainMenu,
  isTextCommandAvailable:!!AI,
+ transcribeVoice:gigaChat ? async(fileId:string)=>gigaChat.transcribe(await telegramVoice(fileId)) : undefined,
  readMessage,
  readDecision:async(a:any,job:number,revision:string,action:string)=>rpc('bot_read_decide',{p_actor:a.tg_id,p_job:job,p_revision:revision,p_action:action}),
  accessHelp:async(id:number)=>{await tg('sendMessage',{chat_id:id,text:'Для входа передайте администратору салона ваш Telegram ID: '+id+'. Когда доступ появится, нажмите /start.',reply_markup:{inline_keyboard:[[{text:'Скопировать мой ID',copy_text:{text:String(id)}}]]}});},
@@ -376,6 +377,14 @@ async function configureWebhook(req:Request){
  return Response.json({configured:true,bot:bot.username,bot_id:bot.id,pending:active.pending_update_count,
   menu_ready:menu.type==='web_app'&&menu.web_app?.url===MINI_APP_URL,text_model_configured:!!AI});
 }
+async function telegramVoice(fileId:string){
+ const file=await tg('getFile',{file_id:fileId});
+ if(!/^(?:voice|voice_notes)\/[A-Za-z0-9_-]+\.(?:oga|ogg|opus)$/i.test(file.file_path)||Number(file.file_size)>8388608)throw Error('bad_voice');
+ const media=await fetch('https://api.telegram.org/file/bot'+BOT+'/'+file.file_path,{redirect:'error',signal:AbortSignal.timeout(20000)});
+ const audio=await boundedBytes(media,8388608);
+ if(String.fromCharCode(...audio.subarray(0,4))!=='OggS')throw Error('bad_voice');
+ return audio;
+}
 async function sessionVoice(req:Request){
  // The short-lived ticket authorizes exactly one queued voice recording.
  try{
@@ -385,11 +394,9 @@ async function sessionVoice(req:Request){
   const ticket={p_job:input.job_id,p_lease:input.lease};
   const fileId=await rpc('bot_read_audio_ref',ticket)||await rpc('bot_session_audio_ref',ticket);
   if(!fileId)return new Response('',{status:403});
-  const file=await tg('getFile',{file_id:fileId});
-  if(!/^(?:voice|voice_notes)\/[A-Za-z0-9_-]+\.(?:oga|ogg|opus)$/i.test(file.file_path)||Number(file.file_size)>8388608)return new Response('',{status:422});
-  const media=await fetch('https://api.telegram.org/file/bot'+BOT+'/'+file.file_path,{redirect:'error',signal:AbortSignal.timeout(20000)});
-  const audio=await boundedBytes(media,8388608);
-  if(audio.length<4||String.fromCharCode(...audio.subarray(0,4))!=='OggS')return new Response('',{status:422});
+  let audio;
+  try{audio=await telegramVoice(fileId);}
+  catch{return new Response('',{status:422});}
   return new Response(audio,{headers:{'content-type':'audio/ogg','cache-control':'no-store'}});
  }catch{return new Response('',{status:400});}
 }
@@ -409,14 +416,22 @@ Deno.serve(async(req)=>{
   if(!gigaChat)return Response.json({error:'missing_secret'},{status:503});
   // Fixed synthetic inputs. This check cannot access CRM or send Telegram messages.
   const supplier=new URL(req.url).searchParams.get('role')==='supplier';
-  const source=supplier?'Предлагаю Toyota Camry за 2 450 000 рублей, доставка отдельно 40 000 рублей.':'Ищу Toyota Camry, автомат, бюджет до 3 100 000 рублей.';
+  let source=supplier?'Предлагаю Toyota Camry за 2 450 000 рублей, доставка отдельно 40 000 рублей.':'Ищу Toyota Camry, автомат, бюджет до 3 100 000 рублей.';
   try{
-   const parsed=await gigaChat(readingInstructions,{task:supplier?'supplier':'lead',source});
+   if(new URL(req.url).searchParams.get('probe')==='voice'){
+    // Worker-only smoke test with a short Ogg recording of the synthetic example.
+    const bytes=await boundedBytes(new Response(req.body),100000);
+    const encoded=JSON.parse(new TextDecoder().decode(bytes)).ogg;
+    const audio=Uint8Array.from(atob(encoded),char=>char.charCodeAt(0));
+    if(String.fromCharCode(...audio.subarray(0,4))!=='OggS')return Response.json({error:'bad_ogg'},{status:400});
+    source=await gigaChat.transcribe(audio);
+   }
+   const parsed=await gigaChat.complete(readingInstructions,{task:supplier?'supplier':'lead',source});
    let fields;
    try{fields=await rpc('bot_read_fields',{lead:!supplier,f:parsed.fields});}
    catch{return Response.json({error:'draft_validation_failed'},{status:422});}
    const ok=supplier ? fields?.kind==='quote'&&Number(fields.purchase)===2450000&&fields.currency==='RUB'&&Number(fields.logistics)===40000
-    : /camry/i.test(fields?.model||'')&&Number(fields?.budget)===3100000&&fields?.filters?.gearbox==='Автомат'&&!fields.filters.fuel;
+    : /camry|камри/i.test(fields?.model||'')&&Number(fields?.budget)===3100000&&fields?.filters?.gearbox==='Автомат'&&!fields.filters.fuel;
    return Response.json({ok,role:supplier?'supplier':'manager'},{status:ok?200:422});
   }catch(error){
    const code=error instanceof Error&&/^gigachat_[a-z_0-9]+$/.test(error.message)?error.message:'gigachat_transport';

@@ -9,7 +9,7 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),{webcrypto,rand
  if(name==='bot_read_start'){
   if(!args.p_new&&!args.p_thread)return {data:{handled:false}};
   started.push(args);if(!args.p_inline){queued.push(args);return {data:{handled:true}}}
-  return {data:{handled:true,lease:randomUUID(),source:rows.bot_jobs.find(j=>j.id===args.p_job).payload.message.text||'',previous:{},additions:''}};
+  return {data:{handled:true,lease:randomUUID(),source:rows.bot_jobs.find(j=>j.id===args.p_job).transcript||rows.bot_jobs.find(j=>j.id===args.p_job).payload.message.text||'',previous:{},additions:''}};
  }
  if(name==='bot_read_fields')return {data:args.f};
  if(name==='bot_read_finish'){reviews.push(args);return {data:randomUUID()}}
@@ -59,18 +59,32 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),{webcrypto,rand
  assert.equal((await modelProbe(hook)).status,403);
  assert.equal((await modelProbe(worker)).status,503);
  config.GIGACHAT_AUTH_KEY='test-only';
- let modelCalls=0;
+ let modelCalls=0,voiceCalls=0;const voiceInputs=[];
  globals.createGigaChat=({key})=>{
   assert.equal(key,'test-only');
-  return async(system,input)=>{
-   assert.equal(system,readingInstructions);modelCalls++;
+  return {complete:async(system,input)=>{
+   assert.equal(system,readingInstructions);modelCalls++;voiceInputs.push(input);
    return {fields:input.task==='lead'?{model:'Camry',budget:3100000,filters:{gearbox:'Автомат'}}:{kind:'quote',purchase:2450000,currency:'RUB',logistics:40000}};
-  };
+  },transcribe:async bytes=>{
+   assert.equal(new TextDecoder().decode(bytes),'OggSfixture');voiceCalls++;
+   return voiceCalls===1?'Ищу Toyota Camry.':'Доставка отдельно, сорок тысяч рублей.';
+  }};
  };
  vm.runInNewContext(source,{...globals});
  assert.equal((await modelProbe(worker)).status,200);
  assert.equal((await modelProbe(worker,'?role=supplier')).status,200);
  assert.equal(modelCalls,2);
  console.log('PASS hosted GigaChat precedence and worker-only checks for both roles');
+ const voiceEvent=(id,who,extra={})=>({update_id:id,message:{message_id:id,from:{id:who},chat:{type:'private',id:who},voice:{file_id:'test-ogg',duration:5,file_size:100},...extra}});
+ const leadVoice=voiceEvent(21,100,{forward_origin:{type:'hidden_user',sender_user_name:'Fixture'}});
+ const supplyVoice=voiceEvent(22,200,{reply_to_message:{message_id:475}});
+ for(const ev of [leadVoice,supplyVoice,leadVoice]){
+  await serve(request(ev));await Promise.all(background);
+ }
+ assert.equal(voiceCalls,2);
+ assert.equal(reviews.at(-1).p_job,22);
+ assert.deepEqual(voiceInputs.slice(-2).map(i=>[i.task,i.source]),[['lead','Ищу Toyota Camry.'],['supplier','Доставка отдельно, сорок тысяч рублей.']]);
+ assert.equal(queued.length,1);assert.equal(receipts.length,0);
+ console.log('PASS both roles transcribe through GigaChat, duplicate ignored, supplier stays in private review');
  const PDFLib=require('../assets/pdf-lib.min.js'),fontkit=require('../assets/fontkit.umd.min.js');let pdf=fs.readFileSync('supabase/functions/telegram-bot/pdf.mjs','utf8').replace(/^import .*;\n/gm,'').replace('export async function','async function');pdf=stripTypeScriptTypes(pdf,{mode:'transform'});const render=new Function('PDFLib','fontkit','FONT',pdf+'\nreturn createOffer;')(PDFLib,fontkit,'data:font/ttf;base64,'+fs.readFileSync('assets/NotoSans-Regular.ttf').toString('base64'));const bytes=await render({createdAt:new Date().toISOString(),validUntil:new Date().toISOString(),client:'Клиент',manager:'Менеджер',dealer:{name:'Дилер'},cars:[{title:'Toyota Camry',description:'Белый автомобиль',price:3500000,term:'В наличии'}]});assert(Buffer.from(bytes).subarray(0,5).equals(Buffer.from('%PDF-')));assert((await PDFLib.PDFDocument.load(bytes)).getPageCount()>=1);console.log('PASS server PDF: existing Cyrillic font and saved-offer layout, no remote font fetch');
 })().catch(e=>{console.error(e.stack);process.exitCode=1});

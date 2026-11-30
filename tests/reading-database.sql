@@ -20,6 +20,10 @@ begin
    when 87109 then 'Исправьте только доставку, сорок тысяч' else 'fixture' end;
   insert into bot_jobs(id,actor_id,payload) values(x,actor,jsonb_build_object('message',jsonb_build_object('text',raw,'from',jsonb_build_object('id',actor),'chat',jsonb_build_object('type','private','id',actor),'message_id',x)));
  end loop;
+ -- A spoken correction and supplier quote share the text review contract.
+ update bot_jobs set transcript=payload#>>'{message,text}',
+  payload=jsonb_set(payload#-'{message,text}','{message,voice}','{"file_id":"voice-fixture","duration":4}')
+  where id in (87103,87107);
  perform bot_read_start(84531,87101,null,true,false,'{}',null);
  assert bot_read_claim(gen_random_uuid()) is null;
  item:=bot_read_claim(co);assert item->>'task'='lead' and item->>'source' like '%XC90%';
@@ -27,7 +31,7 @@ begin
  old:=bot_read_finish(87101,(item->>'lease')::uuid,'',fields);
  perform bot_read_decide(84531,87102,old,'edit');
  perform bot_read_start(84531,87103,null,false,false,'{}',null);
- item:=bot_read_claim(co);assert item->'previous'=fields and item->>'corrections' like '%полным приводом%';
+ item:=bot_read_claim(co);assert item->>'kind'='text' and item->'previous'=fields and item->>'corrections' like '%полным приводом%';
  fields:=fields||'{"phone":"80000000001","client_name":"Иван","budget":3500000,"filters":{"year_from":2021,"drive":"Полный","color":"Серый"},"spec":"Без дизеля"}';
  rev:=bot_read_finish(87103,(item->>'lease')::uuid,'',fields);
  assert (select body->>'text' from bot_outbox where dedupe_key='reading:preview:87103') like '%Привод: Полный%';
@@ -42,6 +46,8 @@ begin
  item:=bot_read_claim(co);assert item->>'task'='supplier';
  fields:='{"kind":"quote","purchase":2450000,"currency":"RUB","logistics":50000}';
  old:=bot_read_finish(87107,(item->>'lease')::uuid,'Цена 2450000 рублей, доставка отдельно.',fields);
+ assert (select body->>'text' from bot_outbox where chat_id=84532 and dedupe_key='reading:preview:87107') like '%Расшифровка%доставка отдельно%';
+ assert not exists(select 1 from bot_messages where thread_id=th and actor_id=84532);
  perform bot_read_decide(84532,87108,old,'edit');
  perform bot_read_start(84532,87109,th,false,false,'{}',null);
  item:=bot_read_claim(co);assert item->'previous'=fields and item->>'corrections' like '%сорок тысяч%';
