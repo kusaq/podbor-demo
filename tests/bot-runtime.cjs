@@ -11,6 +11,7 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),{webcrypto,rand
   started.push(args);if(!args.p_inline){queued.push(args);return {data:{handled:true}}}
   return {data:{handled:true,lease:randomUUID(),source:rows.bot_jobs.find(j=>j.id===args.p_job).payload.message.text||'',previous:{},additions:''}};
  }
+ if(name==='bot_read_fields')return {data:args.f};
  if(name==='bot_read_finish'){reviews.push(args);return {data:randomUUID()}}
  if(name==='bot_session_audio_ref')return {data:args.p_lease===audioLease&&String(args.p_job)==='3'?'test-ogg':null};if(name==='bot_session_enqueue'){queued.push(args);return {data:true}}if(name==='workflow_bot_model_routes')return {data:rows.bot_supplier_profiles.filter(s=>s.active&&s.brands.includes(args.p_brand))};if(name==='bot_claim_job'){const j=rows.bot_jobs.find(r=>r.state==='pending');if(j){j.state='running';j.attempts++;}return {data:j?{...j}:null,error:null}}if(name==='bot_thread_access')return {data:{thread:{id:args.p_thread,company_id:'company',request_id:'fixture-request',supplier_id:200},manager:100,model:'Toyota Camry'}};if(name==='workflow_receive'){receipts.push(args);return {data:{id:'fixture-message'}};}throw Error('Unexpected RPC '+name)}};
  const config={SUPABASE_URL:'https://unit.invalid',SUPABASE_SERVICE_ROLE_KEY:'not-real',BOT_TOKEN:'123:fake',OPENAI_API_KEY:'not-real',TELEGRAM_WEBHOOK_SECRET:'s'.repeat(40),BOT_WORKER_SECRET:'w'.repeat(40)};

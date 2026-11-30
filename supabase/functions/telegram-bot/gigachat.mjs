@@ -53,7 +53,73 @@ function readObject(choice) {
   return value;
 }
 
-export function createGigaChat({ key, scope = 'GIGACHAT_API_PERS', model = 'GigaChat-2', send = sberFetch, now = Date.now }) {
+const string = { type: 'string' };
+const number = { type: 'number' };
+const category = (...values) => ({ type: 'string', enum: values });
+const car = { model: { type: 'string', description: 'Названная модель машины. Например, для Kia Sorento записать Sorento.' }, generation: string, years: string, mileage: number, color: string, trim: string };
+const filters = {
+  type: 'object',
+  properties: {
+    price_from: number, price_to: number, year_from: number, year_to: number, mileage_from: number, mileage_to: number,
+    color: string, body: string, gearbox: string, drive: string, fuel: string,
+  },
+};
+const leadFacts = {
+  ...car, client_name: string, phone: string, brand: string, budget: number, city: string, spec: string, filters,
+};
+const supplierFacts = {
+  ...car, kind: category('quote', 'clarification', 'unavailable', 'unintelligible'),
+  purchase: { type: 'number', description: 'Цена автомобиля у поставщика в названной валюте. Только число.' },
+  currency: { ...category('RUB', 'JPY', 'CNY', 'USD', 'EUR'), description: 'Обязательно для quote. Валюта, указанная рядом с ценой. Рубли или ₽ записываются как RUB.' }, quote_mode: category('itemized', 'turnkey'),
+  logistics: { type: 'number', description: 'Отдельно указанная стоимость доставки в рублях. Только число.' },
+  duty: number, recycling: number, documents: number, commission: number, term: string,
+  body: string, gearbox: string, fuel: string, drive: string,
+};
+
+function readingForm(task) {
+  const supplier = task === 'supplier';
+  return {
+    name: supplier ? 'preview_supplier_reply' : 'preview_client_request',
+    description: 'Подготовить черновик для проверки отправителем. Заполнить только явно названные параметры.',
+    parameters: {
+      type: 'object',
+      properties: {
+        fields: { type: 'object', properties: supplier ? supplierFacts : leadFacts, ...(supplier ? { required: ['kind'] } : {}) },
+        ...(!supplier ? { filter_evidence: {
+          type: 'object',
+          description: 'Для каждого фильтра из fields.filters приведи точную короткую цитату клиента с этим требованием. Например, для gearbox достаточно «на автомате».',
+          properties: Object.fromEntries(Object.keys(filters.properties).map(key => [key, string])),
+        } } : {}),
+        summary: { type: 'string', description: 'Краткий смысл со всеми оговорками, без контактов поставщика.' },
+        question: { type: 'string', description: 'Один вопрос при противоречии. Иначе пустая строка.' },
+      },
+      required: supplier ? ['fields', 'summary'] : ['fields', 'summary', 'filter_evidence'],
+    },
+  };
+}
+
+function readArguments(choice, form, input) {
+  const call = choice?.message?.function_call;
+  const args = call?.arguments;
+  if (choice?.finish_reason !== 'function_call' || call?.name !== form.name ||
+      !args?.fields || typeof args.fields !== 'object' || Array.isArray(args.fields) ||
+      typeof args.summary !== 'string' || (args.question != null && typeof args.question !== 'string')) {
+    throw Error('gigachat_invalid_draft');
+  }
+  const {fields, summary, question} = args;
+  if (input.task === 'lead' && fields.filters) {
+    const normalize = text => String(text || '').toLocaleLowerCase('ru').replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+    const messages = [normalize(input.source), normalize(input.corrections)];
+    for (const [name, value] of Object.entries(fields.filters)) {
+      if (input.previous?.filters?.[name] === value) continue;
+      const quote = normalize(args.filter_evidence?.[name]);
+      if (!quote || !messages.some(message => message.includes(quote))) delete fields.filters[name];
+    }
+  }
+  return { fields, summary, ...(question ? { question } : {}) };
+}
+
+export function createGigaChat({ key, scope = 'GIGACHAT_API_PERS', model = 'GigaChat-2-Pro', send = sberFetch, now = Date.now, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   let token;
   let refreshing;
 
@@ -83,27 +149,51 @@ export function createGigaChat({ key, scope = 'GIGACHAT_API_PERS', model = 'Giga
   }
 
   return async function complete(system, input) {
+    const form = ['lead', 'supplier'].includes(input?.task) ? readingForm(input.task) : null;
+    let instruction = system;
+    if (form) {
+      const rules = input.task === 'lead'
+        ? 'Названную марку запиши в brand, модель в model. Любой фильтр (в том числе топливо, кузов, привод) допустим только если клиент его назвал. Не заполняй фильтры из общих знаний об автомобилях.'
+        : 'Для kind=quote заполни purchase числом и обязательно currency кодом. В logistics запиши только отдельно названную доставку. Для kind=clarification заполни только kind и передай оговорки в summary.';
+      instruction += '\nВерни результат в аргументах функции. ' + rules;
+    }
     const body = JSON.stringify({
+      ...(form ? { functions: [form], function_call: { name: form.name } } : {}),
       model, temperature: 0, max_tokens: 2200, stream: false,
       messages: [
-        { role: 'system', content: system },
+        { role: 'system', content: instruction },
         { role: 'user', content: JSON.stringify(input) },
       ],
     });
-    for (let attempt = 0; ; attempt++) {
+    let renewed = false, busyRetries = 0;
+    for (;;) {
       const current = await accessToken();
       const response = await send(chatUrl, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(40000),
         headers: { Authorization: 'Bearer ' + current.value, 'Content-Type': 'application/json', Accept: 'application/json' },
         body,
       });
-      if (response.status === 401 && attempt === 0) {
+      if (response.status === 429 && busyRetries < 2) {
+        const hint = response.headers.get('Retry-After');
+        const seconds = hint === null ? NaN : Number(hint);
+        const backoff = busyRetries === 0 ? 2000 : 5000;
+        const delay = hint === null ? backoff : Number.isFinite(seconds) ? seconds * 1000 : Date.parse(hint) - now();
+        if (Number.isFinite(delay) && delay <= 8000) {
+          await response.body?.cancel();
+          busyRetries++;
+          await wait(Math.max(backoff, delay));
+          continue;
+        }
+      }
+      if (response.status === 401 && !renewed) {
+        renewed = true;
         await response.body?.cancel();
         if (token === current) token = undefined;
         continue;
       }
       const data = await checkedJson(response, 'chat');
-      return readObject(data?.choices?.[0]);
+      const choice = data?.choices?.[0];
+      return form ? readArguments(choice, form, input) : readObject(choice);
     }
   };
 }

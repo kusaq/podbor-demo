@@ -412,9 +412,11 @@ Deno.serve(async(req)=>{
   const source=supplier?'Предлагаю Toyota Camry за 2 450 000 рублей, доставка отдельно 40 000 рублей.':'Ищу Toyota Camry, автомат, бюджет до 3 100 000 рублей.';
   try{
    const parsed=await gigaChat(readingInstructions,{task:supplier?'supplier':'lead',source});
-   const fields=parsed.fields;
+   let fields;
+   try{fields=await rpc('bot_read_fields',{lead:!supplier,f:parsed.fields});}
+   catch{return Response.json({error:'draft_validation_failed'},{status:422});}
    const ok=supplier ? fields?.kind==='quote'&&Number(fields.purchase)===2450000&&fields.currency==='RUB'&&Number(fields.logistics)===40000
-    : /camry/i.test(fields?.model||'')&&Number(fields?.budget)===3100000&&fields?.filters?.gearbox==='Автомат';
+    : /camry/i.test(fields?.model||'')&&Number(fields?.budget)===3100000&&fields?.filters?.gearbox==='Автомат'&&!fields.filters.fuel;
    return Response.json({ok,role:supplier?'supplier':'manager'},{status:ok?200:422});
   }catch(error){
    const code=error instanceof Error&&/^gigachat_[a-z_0-9]+$/.test(error.message)?error.message:'gigachat_transport';
