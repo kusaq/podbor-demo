@@ -86,5 +86,36 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),{webcrypto,rand
  assert.deepEqual(voiceInputs.slice(-2).map(i=>[i.task,i.source]),[['lead','Ищу Toyota Camry.'],['supplier','Доставка отдельно, сорок тысяч рублей.']]);
  assert.equal(queued.length,1);assert.equal(receipts.length,0);
  console.log('PASS both roles transcribe through GigaChat, duplicate ignored, supplier stays in private review');
- const PDFLib=require('../assets/pdf-lib.min.js'),fontkit=require('../assets/fontkit.umd.min.js');let pdf=fs.readFileSync('supabase/functions/telegram-bot/pdf.mjs','utf8').replace(/^import .*;\n/gm,'').replace('export async function','async function');pdf=stripTypeScriptTypes(pdf,{mode:'transform'});const render=new Function('PDFLib','fontkit','FONT',pdf+'\nreturn createOffer;')(PDFLib,fontkit,'data:font/ttf;base64,'+fs.readFileSync('assets/NotoSans-Regular.ttf').toString('base64'));const bytes=await render({createdAt:new Date().toISOString(),validUntil:new Date().toISOString(),client:'Клиент',manager:'Менеджер',dealer:{name:'Дилер'},cars:[{title:'Toyota Camry',description:'Белый автомобиль',price:3500000,term:'В наличии'}]});assert(Buffer.from(bytes).subarray(0,5).equals(Buffer.from('%PDF-')));assert((await PDFLib.PDFDocument.load(bytes)).getPageCount()>=1);console.log('PASS server PDF: existing Cyrillic font and saved-offer layout, no remote font fetch');
+ // Load the deployed adapter with the same vendored libraries used in the CRM.
+ const { pathToFileURL } = require('node:url');
+ const local = file => pathToFileURL(require('node:path').resolve(file)).href;
+ const replacements = {
+   'npm:pdf-lib@1.17.1': local('assets/pdf-lib.min.js'),
+   'npm:@pdf-lib/fontkit@1.1.1': local('assets/fontkit.umd.min.js'),
+   './font.mjs': local('supabase/functions/telegram-bot/font.mjs'),
+   './offer-layout.js': local('supabase/functions/telegram-bot/offer-layout.js')
+ };
+ let adapter = fs.readFileSync('supabase/functions/telegram-bot/pdf.mjs', 'utf8');
+ // The vendored UMD build provides a default CommonJS export in Node.
+ adapter = adapter.replace('import * as PDFLib', 'import PDFLib');
+ for (const [specifier, url] of Object.entries(replacements)) adapter = adapter.replace(specifier, url);
+ const { createOffer } = await import('data:text/javascript;base64,' + Buffer.from(adapter).toString('base64'));
+ const PDFLib = require('../assets/pdf-lib.min.js');
+ const checkedPhotos = [];
+ const model = {number:17, createdAt:'2026-11-30T23:55:00-03:00', validUntil:'2026-12-07', client:'Ирина',
+   manager:'Анна', dealer:{name:'Дилер'}, cars:[
+     {title:'Toyota Camry', description:'Белый автомобиль', price:3500000, term:'В наличии', photo_ids:['removed','png']},
+     {title:'Toyota Corolla', price:2100000}
+   ]};
+ const bytes = await createOffer(model, async id => {
+   checkedPhotos.push(id);
+   if (id === 'removed') throw Error('photo_missing');
+   return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWfoAAAAASUVORK5CYII=';
+ });
+ const pdf = await PDFLib.PDFDocument.load(bytes);
+ assert.equal(pdf.getTitle(), 'КП № 17 от 30 ноября 2026 г.');
+ assert.equal(pdf.getPageCount(), 2);
+ assert.deepEqual(checkedPhotos, ['removed','png']);
+ assert(pdf.getPage(0).node.Resources().lookup(PDFLib.PDFName.of('XObject'), PDFLib.PDFDict).keys().length > 0);
+ console.log('PASS server PDF: original issue number and date, embedded photo, missing attachment, offline Cyrillic font');
 })().catch(e=>{console.error(e.stack);process.exitCode=1});

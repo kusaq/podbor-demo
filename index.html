@@ -14,9 +14,10 @@
 <link rel="stylesheet" href="lot-tools.css?v=20261126">
 <script defer src="lot-tools.js?v=20261201"></script>
 <script defer src="lot-review.js?v=20261125routing"></script>
-<script defer src="pdf.js?v=20261126"></script>
+<script defer src="supabase/functions/telegram-bot/offer-layout.js?v=20261130"></script>
+<script defer src="pdf.js?v=20261130"></script>
 <script defer src="admin-workflow.js?v=20261126"></script>
-<script defer src="admin-domain.js?v=20261126"></script>
+<script defer src="admin-domain.js?v=20261130kp"></script>
 <script defer src="request-progress.js?v=20261126"></script>
 <script defer src="mini-work.js?v=20261126"></script>
 <link rel="stylesheet" href="mini-work.css?v=20261126">
@@ -146,8 +147,17 @@ textarea.inp{padding:14px 16px;min-height:120px;resize:none;line-height:1.45}
 .bar .rng{position:absolute;top:0;bottom:0;border-radius:4px;background:var(--accent)}
 .bar .mk{position:absolute;top:-5px;width:2px;height:18px;border-radius:1px}
 .bar .mk em{position:absolute;top:20px;transform:translateX(-50%);font-style:normal;font-size:11px;font-weight:600;white-space:nowrap}
-.paper{background:var(--card);border-radius:6px;box-shadow:0 8px 24px rgba(var(--shadow-rgb),.10);padding:22px 20px;font-size:12px;line-height:1.45;color:var(--foreground)}
-.paper h3{margin:0;font-size:17px}
+.paper{background:#fff;color:#17262b;border:1px solid #d5dbd9;border-radius:4px;padding:20px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.paper header,.paper footer{border-top:1px solid #c7ccca;padding-top:9px;margin-top:10px}
+.paper .kp-meta{font-size:12px;color:#4a5759}
+.paper h3{font-size:16px;margin:0}
+.paper h4{font-size:23px;line-height:1.2;margin:2px 0 12px}
+.paper .kp-index{color:#943d20;font-weight:650;font-size:11px;margin:14px 0 3px}
+.paper .kp-photo-empty{display:grid;justify-items:center;align-content:center;gap:4px;min-height:100px;background:#eff2f0;color:#49575a}
+.paper .kp-photo-empty svg{width:108px;height:37px}
+.paper .kp-terms{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+.paper .kp-terms b{display:block;font-size:18px}
+.paper p{margin:5px 0;white-space:pre-line}
 .sr{position:absolute;left:-9999px}
 /* компактность и состояния */
 .top{min-height:58px;padding-bottom:8px}
@@ -965,7 +975,7 @@ function vClient() {
     var previewModel = offerModel(true);
     h += (previewModel ? offerPreview(previewModel) : '') +
       '<button class="btn white" data-a="offerArchive">Сохранённые версии КП</button><div class="g2"><button class="btn b-sm white" data-a="printOffer">' + ic('download', 'i-s') + 'Скачать PDF</button>' +
-      '<button class="btn b-sm white" data-a="saveOfferVersion">' + ic('file', 'i-s') + 'Версия ' + (S.kpVer + 1) + '</button></div>';
+      '<button class="btn b-sm white" data-a="saveOfferVersion">' + ic('file', 'i-s') + 'Версия ' + (S.offers.length + 1) + '</button></div>';
   }
   h += S.sent ? '<div class="banner" style="background:var(--success-soft);color:var(--success)">' + ic('check') + '<div><b>Отмечено как отправленное</b><p>Статус клиента Думает, спросим о реакции через ' + days(S.t.client) + '</p></div></div>'
     : '<button class="btn ' + (blocked.length ? 'b-off' : 'b-acc') + '" data-a="markSent">Отправлено</button>';
@@ -1447,7 +1457,7 @@ var A = {
   },
   offerArchive: function () { go('offerArchive'); },
   savedOffer: function (v) { go('savedOffer', { offerId: v }); },
-  downloadSavedOffer: function (v) { var saved = S.offers.filter(function (o) { return o.id === v; })[0]; if (saved) return generateOfferPdf(saved.model); },
+  downloadSavedOffer: function (v) { var saved = S.offers.filter(function (o) { return o.id === v; })[0]; if (saved) return generateOfferPdf(savedOfferModel(saved)); },
   clearLetterhead: function () { set({ letterheadId: '' }); },
   copyOffer: function () {
     var list = pickedList();
@@ -1627,7 +1637,7 @@ function offerModel(preview) {
   if (!preview && list.some(function (c) { return !sendable(c.id); })) { say('Сначала подтвердите цену'); return null; }
   var now = new Date();
   return {
-    createdAt: now.toISOString(), validUntil: new Date(now.getTime() + S.kpDays * 86400000).toISOString(),
+    number: S.offers.length + 1, createdAt: now.toISOString(), validUntil: new Date(now.getTime() + S.kpDays * 86400000).toISOString(),
     client: S.cls.camry.name, manager: S.me ? S.me.name : ROLES[S.role],
     dealer: Object.assign({}, S.dealer), templateId: S.letterheadId,
     cars: list.map(function (c) { return { title: c.car, description: scrubContacts(c.meta), price: pr(c.id).v, term: c.kind === 'import' ? 'Под заказ, ' + c.term : 'В наличии в РФ' }; })
@@ -1638,20 +1648,35 @@ function scrubContacts(text) {
 }
 function offerPreview(model) {
   var template = S.templates[model.templateId];
-  return '<div class="paper">' + (template ? '<div class="cm">Бланк ' + esc(template.name) + ' будет добавлен в PDF</div>' : '') +
-    '<b>' + esc(model.dealer.name || 'Автоподбор') + '</b><h3>Коммерческое предложение</h3><p>Для ' + esc(model.client) + ' · ' + new Date(model.createdAt).toLocaleDateString('ru-RU') + '</p>' +
-    model.cars.map(function (c, i) { return '<div style="margin-top:16px;border-top:1px solid var(--border);padding-top:12px"><b>' + (i + 1) + '. ' + esc(c.title) + '</b><p>' + esc(c.description) + '</p><strong>' + rub(c.price) + '</strong><p>' + esc(c.term) + '</p></div>'; }).join('') +
-    '<p style="margin-top:16px">Цена действует до ' + new Date(model.validUntil).toLocaleDateString('ru-RU') + '</p><p>' + esc(model.dealer.inn ? 'ИНН ' + model.dealer.inn : '') + '</p><p>' + esc(model.dealer.address) + '</p><p>' + esc(model.dealer.phone) + '</p><p>Менеджер ' + esc(model.manager) + '</p></div>';
+  var profile = window.PodborOfferLayout ? '<svg aria-hidden="true" viewBox="0 0 168 54" fill="none" stroke="currentColor" stroke-width="1.5"><path d="' + window.PodborOfferLayout.carOutline + '"/><circle cx="38" cy="39" r="9.4"/><circle cx="141" cy="39" r="9.4"/></svg>' : '';
+  return (template ? '<p class="cm">Бланк ' + esc(template.name) + ' будет добавлен в PDF</p>' : '') +
+    model.cars.map(function (c, i) {
+      var last = i === model.cars.length - 1;
+      var details = [model.dealer.address, model.dealer.inn && 'ИНН ' + model.dealer.inn].filter(Boolean);
+      return '<article class="paper"><h3>' + esc(window.PodborOfferLayout.heading(model.number,model.createdAt)) + '</h3>' +
+        '<header><span class="kp-meta">Клиент · ' + esc(model.client) + '</span></header>' +
+        '<div class="kp-index">ВАРИАНТ ' + (i + 1) + ' ИЗ ' + model.cars.length + '</div><h4>' + esc(c.title) + '</h4>' +
+        '<div class="kp-photo-empty">' + profile + '<small>Фото пока нет</small></div>' +
+        '<div class="kp-terms"><div><span class="kp-meta">Стоимость</span><b>' + rub(c.price) + '</b></div>' +
+        (c.term ? '<div><span class="kp-meta">Срок поставки</span><p>' + esc(c.term) + '</p></div>' : '') + '</div><p>' + esc(c.description) + '</p>' +
+        (last && model.offerNote ? '<b>Условия предложения</b><p>' + esc(model.offerNote) + '</p>' : '') +
+        (last && details.length ? '<p class="kp-meta">' + esc(details.join(' · ')) + '</p>' : '') +
+        '<footer>' + (model.manager ? '<b>Менеджер · ' + esc(model.manager) + '</b>' : '') + (model.dealer.phone ? '<p>' + esc(model.dealer.phone) + '</p>' : '') +
+        '<span class="kp-meta">Цена действует до ' + window.PodborOfferLayout.date(model.validUntil) + '</span></footer></article>';
+    }).join('');
 }
 function vOfferArchive() {
   return '<div class="scroll">' + (!S.offers.length ? '<div class="card"><b>Пока нет сохранённых КП</b><span class="cm">Выберите варианты в запросе и сохраните версию предложения.</span></div>' : S.offers.slice().reverse().map(function (o, i) {
     return '<button class="card" style="text-align:left;border:0;font:inherit" data-a="savedOffer" data-v="' + esc(o.id) + '"><b>КП ' + (S.offers.length - i) + '</b><span>' + esc(o.model.client) + '</span><span class="cm">' + new Date(o.model.createdAt).toLocaleString('ru-RU') + ' · ' + o.model.cars.length + ' вариантов</span></button>';
   }).join('')) + '</div>';
 }
+function savedOfferModel(saved) {
+  return Object.assign({number: S.offers.indexOf(saved) + 1}, saved.model);
+}
 function vSavedOffer() {
   var saved = S.offers.filter(function (o) { return o.id === S.offerId; })[0];
   if (!saved) return '<div class="scroll"><div class="card">Версия не найдена</div></div>';
-  return '<div class="scroll">' + offerPreview(saved.model) + '<button class="btn b-acc" data-a="downloadSavedOffer" data-v="' + esc(saved.id) + '">Скачать эту версию PDF</button></div>';
+  return '<div class="scroll">' + offerPreview(savedOfferModel(saved)) + '<button class="btn b-acc" data-a="downloadSavedOffer" data-v="' + esc(saved.id) + '">Скачать эту версию PDF</button></div>';
 }
 function generateOfferPdf(model) {
   if (S.pdfBusy) return Promise.resolve();

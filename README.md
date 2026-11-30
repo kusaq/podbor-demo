@@ -78,7 +78,7 @@ npm run test:domain
 
 ## Публикация
 
-GitHub Pages публикует статические файлы из `main`. Вместе с `index.html` нужны `admin.html`, `admin.css`, `admin.js`, `admin-domain.js`, `pdf.js` и каталог `assets`. Серверная функция развёртывается отдельно в Supabase. Деплой фронта не применяет SQL и не обновляет Edge Function автоматически.
+GitHub Pages публикует статические файлы из `main`. Вместе с `index.html` нужны `admin.html`, `admin.css`, `admin.js`, `admin-domain.js`, `pdf.js`, общий шаблон `supabase/functions/telegram-bot/offer-layout.js` и каталог `assets`. Серверная функция развёртывается отдельно в Supabase. Деплой фронта не применяет SQL и не обновляет Edge Function автоматически.
 
 PDF создаётся на устройстве с локально включёнными библиотеками, шрифтом и закреплёнными версиями. Содержимое КП не передаётся стороннему PDF-сервису. Лицензии перечислены в `assets/THIRD_PARTY.md`.
 
