@@ -54,5 +54,22 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),{webcrypto,rand
  assert.equal(registrations[0].drop_pending_updates,false);assert.equal(registrations[0].secret_token,hook);
  assert.equal(webhookUrl,'https://unit.invalid/functions/v1/telegram-bot');assert.equal((await install(worker,hook)).status,200);
  console.log('PASS Vault keys, fixed Telegram webhook, preserves updates and existing foreign webhook');
+ const modelProbe=(secret='',search='')=>serve(new Request('https://unit.invalid/telegram-bot/check-gigachat'+search,{method:'POST',headers:{'x-worker-secret':secret}}));
+ assert.equal((await modelProbe(hook)).status,403);
+ assert.equal((await modelProbe(worker)).status,503);
+ config.GIGACHAT_AUTH_KEY='test-only';
+ let modelCalls=0;
+ globals.createGigaChat=({key})=>{
+  assert.equal(key,'test-only');
+  return async(system,input)=>{
+   assert.equal(system,readingInstructions);modelCalls++;
+   return {fields:input.task==='lead'?{model:'Camry',budget:3100000,filters:{gearbox:'Автомат'}}:{kind:'quote',purchase:2450000,currency:'RUB',logistics:40000}};
+  };
+ };
+ vm.runInNewContext(source,{...globals});
+ assert.equal((await modelProbe(worker)).status,200);
+ assert.equal((await modelProbe(worker,'?role=supplier')).status,200);
+ assert.equal(modelCalls,2);
+ console.log('PASS hosted GigaChat precedence and worker-only checks for both roles');
  const PDFLib=require('../assets/pdf-lib.min.js'),fontkit=require('../assets/fontkit.umd.min.js');let pdf=fs.readFileSync('supabase/functions/telegram-bot/pdf.mjs','utf8').replace(/^import .*;\n/gm,'').replace('export async function','async function');pdf=stripTypeScriptTypes(pdf,{mode:'transform'});const render=new Function('PDFLib','fontkit','FONT',pdf+'\nreturn createOffer;')(PDFLib,fontkit,'data:font/ttf;base64,'+fs.readFileSync('assets/NotoSans-Regular.ttf').toString('base64'));const bytes=await render({createdAt:new Date().toISOString(),validUntil:new Date().toISOString(),client:'Клиент',manager:'Менеджер',dealer:{name:'Дилер'},cars:[{title:'Toyota Camry',description:'Белый автомобиль',price:3500000,term:'В наличии'}]});assert(Buffer.from(bytes).subarray(0,5).equals(Buffer.from('%PDF-')));assert((await PDFLib.PDFDocument.load(bytes)).getPageCount()>=1);console.log('PASS server PDF: existing Cyrillic font and saved-offer layout, no remote font fetch');
 })().catch(e=>{console.error(e.stack);process.exitCode=1});

@@ -1,12 +1,18 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { BotEngine, privateUpdate, cleanContact, supplierTemplate, boundedBytes, validateIntent, structuredReply } from './core.mjs';
 import { intakeFields, intakePreview } from './intake.mjs';
+import { createGigaChat, probeGigaChat } from './gigachat.mjs';
 import { readingInstructions } from './reading.mjs';
 import { searchSource } from './sources.mjs';
 import { createOffer } from './pdf.mjs';
 const env=(k:string)=>Deno.env.get(k)||'';
 const db=createClient(env('SUPABASE_URL'),env('SUPABASE_SERVICE_ROLE_KEY'),{auth:{persistSession:false}});
-const BOT=env('BOT_TOKEN'),AI=env('OPENAI_API_KEY');
+const BOT=env('BOT_TOKEN'), openAIKey=env('OPENAI_API_KEY');
+const gigaKey=env('GIGACHAT_AUTH_KEY').trim();
+const gigaChat=gigaKey ? createGigaChat({
+ key:gigaKey, scope:env('GIGACHAT_SCOPE')||undefined, model:env('GIGACHAT_MODEL')||undefined,
+}) : null;
+const AI=!!(gigaChat||openAIKey);
 const MINI_APP_URL=env('MINI_APP_URL')||'https://kusaq.github.io/podbor-demo/';
 async function rpc(name:string,args:any={}){const r=await db.rpc(name,args);if(r.error)throw Error(r.error.message);return r.data;}
 async function result(q:any){const r=await q;if(r.error)throw Error('database_error');return r.data;}
@@ -16,8 +22,10 @@ async function companyOperations(companyId:string){
 }
 async function actor(id:any){return result(db.from('app_users').select('tg_id,name,role,company_id,active').eq('tg_id',id).maybeSingle());}
 async function tg(method:string,data:any){const response=await fetch('https://api.telegram.org/bot'+BOT+'/'+method,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(30000)});const j=await response.json();if(!response.ok||!j.ok)throw Error('telegram_'+(j.error_code||response.status));return j.result;}
-async function ai(path:string,body:any){if(!AI)throw Error('ai_not_configured');const form=body instanceof FormData;const r=await fetch('https://api.openai.com/v1/'+path,{method:'POST',headers:{authorization:'Bearer '+AI,...(form?{}:{'content-type':'application/json'})},body:form?body:JSON.stringify(body),signal:AbortSignal.timeout(45000)});if(!r.ok)throw Error('ai_'+r.status);return r.json();}
-async function aiJSON(system:string,input:any){const j=await ai('chat/completions',{model:env('BOT_REASONING_MODEL')||'gpt-4.1-mini',temperature:0,max_tokens:2200,response_format:{type:'json_object'},messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(input)}]});return JSON.parse(j.choices?.[0]?.message?.content||'null');}
+async function ai(path:string,body:any){if(!openAIKey)throw Error('ai_not_configured');const form=body instanceof FormData;const r=await fetch('https://api.openai.com/v1/'+path,{method:'POST',headers:{authorization:'Bearer '+openAIKey,...(form?{}:{'content-type':'application/json'})},body:form?body:JSON.stringify(body),signal:AbortSignal.timeout(45000)});if(!r.ok)throw Error('ai_'+r.status);return r.json();}
+async function aiJSON(system:string,input:any){
+ if(gigaChat)return gigaChat(system,input);
+ const j=await ai('chat/completions',{model:env('BOT_REASONING_MODEL')||'gpt-4.1-mini',temperature:0,max_tokens:2200,response_format:{type:'json_object'},messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(input)}]});return JSON.parse(j.choices?.[0]?.message?.content||'null');}
 async function queue(chat:any,body:any,extra:any={}){const r=await db.from('bot_outbox').insert({chat_id:chat,body,...extra});if(r.error&&!(extra.dedupe_key&&r.error.code==='23505'))throw Error('outbox_error');}
 async function context(a:any){let c=await result(db.from('bot_context').select('*').eq('user_id',a.tg_id).maybeSingle());if(!c)return {};
  try{if(c.thread_id)await rpc('bot_thread_access',{p_actor:a.tg_id,p_thread:c.thread_id});if(a.role!=='supplier'&&c.request_id)await rpc('crm_request_detail',{p_actor:a.tg_id,p_id:c.request_id});if(a.role!=='supplier'&&c.company_id!==a.company_id)throw Error();return c;}catch{return {};}}
@@ -389,10 +397,30 @@ Deno.serve(async(req)=>{
  if(req.method!=='POST')return new Response('',{status:405});
  const path=new URL(req.url).pathname.replace(/\/+$/,'')||'/';
  if(path.endsWith('/session-voice'))return sessionVoice(req);
- const worker=path.endsWith('/drain'),install=path.endsWith('/configure-webhook');
- if(!worker&&!install&&!path.endsWith('/telegram-bot')&&path!=='/')return new Response('',{status:404});
- const key=worker||install?'worker':'webhook';
+ const worker=path.endsWith('/drain'),install=path.endsWith('/configure-webhook'),checkModel=path.endsWith('/check-gigachat');
+ if(!worker&&!install&&!checkModel&&!path.endsWith('/telegram-bot')&&path!=='/')return new Response('',{status:404});
+ const key=worker||install||checkModel?'worker':'webhook';
  if(!await matchesKey(key,req.headers.get(key==='worker'?'x-worker-secret':'x-telegram-bot-api-secret-token')||''))return new Response('',{status:403});
+ if(checkModel){
+  if(new URL(req.url).searchParams.get('probe')==='tls'){
+   const status=await probeGigaChat();
+   return Response.json(status,{status:status.oauth&&status.api?200:502});
+  }
+  if(!gigaChat)return Response.json({error:'missing_secret'},{status:503});
+  // Fixed synthetic inputs. This check cannot access CRM or send Telegram messages.
+  const supplier=new URL(req.url).searchParams.get('role')==='supplier';
+  const source=supplier?'Предлагаю Toyota Camry за 2 450 000 рублей, доставка отдельно 40 000 рублей.':'Ищу Toyota Camry, автомат, бюджет до 3 100 000 рублей.';
+  try{
+   const parsed=await gigaChat(readingInstructions,{task:supplier?'supplier':'lead',source});
+   const fields=parsed.fields;
+   const ok=supplier ? fields?.kind==='quote'&&Number(fields.purchase)===2450000&&fields.currency==='RUB'&&Number(fields.logistics)===40000
+    : /camry/i.test(fields?.model||'')&&Number(fields?.budget)===3100000&&fields?.filters?.gearbox==='Автомат';
+   return Response.json({ok,role:supplier?'supplier':'manager'},{status:ok?200:422});
+  }catch(error){
+   const code=error instanceof Error&&/^gigachat_[a-z_0-9]+$/.test(error.message)?error.message:'gigachat_transport';
+   return Response.json({error:code},{status:502});
+  }
+ }
  if(install){
   try{return await configureWebhook(req);}
   catch(e){const code=e instanceof Error&&/^telegram_[0-9]{3}$/.test(e.message)?e.message:'telegram_unavailable';return Response.json({error:code},{status:502});}
