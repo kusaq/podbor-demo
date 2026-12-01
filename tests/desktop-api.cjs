@@ -1,5 +1,5 @@
 const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert'),{webcrypto}=require('node:crypto'),{stripTypeScriptTypes}=require('node:module');
-let source=fs.readFileSync(path.join(__dirname,'..','supabase/functions/api/index.ts'),'utf8').replace(/^import .*createClient.*;\n/m,'');source=stripTypeScriptTypes(source);
+let source=fs.readFileSync(path.join(__dirname,'..','supabase/functions/api/index.ts'),'utf8').replace(/^import .*;\n/gm,'');source=stripTypeScriptTypes(source);
 const user={tg_id:123456789,name:'Test',role:'admin',active:true,company_id:'11111111-1111-4111-8111-111111111111'};
 const codes=new Map(),sessions=new Map(),rpcCalls=[];let handler;
 function from(table){let op='read',record,filters={};const q={select(){return q},eq(k,v){filters[k]=v;return q},gt(k,v){filters['gt:'+k]=v;return q},order(){return q},delete(){op='delete';return q},insert(v){op='insert';record=v;return q},update(v){op='update';record=v;return q},single:async()=>result(),maybeSingle:async()=>result(),then(a,b){return Promise.resolve(result()).then(a,b)}};

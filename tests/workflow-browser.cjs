@@ -14,7 +14,7 @@ function localInit(id){
  return init.toString();
 }
 let serve,browser;
-const source=fs.readFileSync(path.join(root,'supabase/functions/api/index.ts'),'utf8').replace(/^import .*createClient.*;\n/m,'');
+const source=fs.readFileSync(path.join(root,'supabase/functions/api/index.ts'),'utf8').replace(/^import .*;\n/gm,'');
 vm.runInNewContext(stripTypeScriptTypes(source),{createClient:()=>db,Deno:{serve:f=>serve=f,env:{get:k=>k==='BOT_TOKEN'?secret:''}},Response,TextEncoder,URLSearchParams,crypto:webcrypto,Date,Number,console:{log(){},error(){}}});
 async function pageAt(base,id=actor,viewport={width:1440,height:940}){
  const page=await browser.newPage({viewport});
@@ -274,6 +274,39 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  await managerPhone.locator('[data-a="stSave"]').click();await managerPhone.getByText('Статус сохранён в CRM',{exact:true}).waitFor();
  assert.deepEqual(dbRead("select reasons from crm_requests where assigned_to=:'manager' and model='Kia Rio';",{manager}),['Нет нужной комплектации']);
  assert.equal(dbRead("select to_jsonb(count(*)) from bot_threads t join crm_requests r on r.id=t.request_id where r.assigned_to=:'manager' and r.model like 'Kia%'",{manager}),0);
+ const transcript='Мне нужен для клиента Виктора Mercedes-Benz AMG GT четыре купе 43 год 21-й минимум пробег до 100 000 км бюджет где-то в районе 7 000 000';
+ const mercedes='Mercedes-Benz AMG GT 4-Door Coupe';
+ const mercedesSupplier=second;
+ sql("update bot_supplier_profiles set brands=array_append(brands,'mercedes-benz') where user_id=:'id';",{id:mercedesSupplier},true);
+ await managerPhone.goto(home);await managerPhone.getByRole('button',{name:'Новая заявка',exact:true}).click();
+ await managerPhone.getByRole('button',{name:'Из сообщения',exact:true}).click();
+ await managerPhone.locator('#lt').fill(transcript);
+ await managerPhone.getByRole('button',{name:'Заполнить пустые поля по тексту'}).click();
+ await managerPhone.waitForFunction(()=>document.querySelector('#fn')?.value==='Виктор');
+ assert.equal(await managerPhone.locator('#fm').inputValue(),mercedes);
+ assert.equal(await managerPhone.locator('#ftr').inputValue(),'43');
+ assert.equal(await managerPhone.locator('#fy').inputValue(),'от 2021');
+ assert.equal(await managerPhone.locator('#fk').inputValue(),'100000');
+ assert.equal(await managerPhone.locator('#fb').inputValue(),'7000000');
+ assert.equal(await managerPhone.locator('#fp').inputValue(),'+7');
+ await shot(managerPhone,'mercedes-parsed.png');
+ await managerPhone.locator('#fp').fill('89991110041');
+ await managerPhone.locator('#fk').fill('95000');
+ await managerPhone.locator('[data-a="leadConsent"]').click();
+ await managerPhone.getByRole('button',{name:'Выбрать поставщиков',exact:true}).click();
+ const recipients=managerPhone.locator('dialog.route-dialog');
+ await recipients.getByLabel('Поставщик склад').waitFor();
+ assert.equal(await recipients.locator('[name=recipient]:checked').count(),1);
+ await recipients.getByText('Фильтры подбора',{exact:true}).click();
+ assert.equal(await recipients.locator('[data-lot-filter=year_from]').inputValue(),'2021');
+ assert.equal(await recipients.locator('[data-lot-filter=mileage_to]').inputValue(),'95000');
+ assert.equal(await recipients.locator('[data-lot-filter=price_to]').inputValue(),'');
+ await shot(managerPhone,'mercedes-recipient.png');
+ await recipients.getByRole('button',{name:'Создать заявку и отправить · 1'}).click();
+ await managerPhone.getByRole('heading',{name:mercedes,exact:true}).waitFor();
+ const savedCar=dbRead("select jsonb_build_array(r.years,r.mileage,r.budget,s.trim,s.filters,t.supplier_id) from crm_requests r join bot_request_specs s on s.request_id=r.id join bot_threads t on t.request_id=r.id where r.created_by=:'id' and r.phone='79991110041';",{id:manager});
+ assert.deepEqual(savedCar,['от 2021',95000,7000000,'43',{year_from:2021,mileage_to:95000},mercedesSupplier]);
+ console.log('PASS video request: long catalog model and trim, stated name, missing phone, budget, edited filters and a single supplier');
  await desk.locator('tr[data-action="user"][data-id="'+manager+'"]').click();await desk.locator('#userActive').uncheck();await desk.locator('#userForm button[type=submit]').click();
  await desk.getByRole('table').getByText('Выключен',{exact:true}).waitFor();await managerDesk.reload();await managerDesk.locator('#loginCode').waitFor();
  for(const p of [desk,page,managerPhone,supplierMini])assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Horizontal overflow '+p.url());

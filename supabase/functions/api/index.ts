@@ -2,6 +2,10 @@
 // Секреты: BOT_TOKEN, BOOT_ADMINS. фронт шлёт publishable-ключ.
 
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
+import { createGigaChat } from "../telegram-bot/gigachat.mjs";
+import { readingInstructions } from "../telegram-bot/reading.mjs";
+
+let formReader: ReturnType<typeof createGigaChat>;
 
 const BOT_TOKEN = (Deno.env.get("BOT_TOKEN") ?? "").trim();
 console.log("bot token", { length: BOT_TOKEN.length, looksValid: /^\d+:[A-Za-z0-9_-]{30,}$/.test(BOT_TOKEN), botId: BOT_TOKEN.split(":")[0] });
@@ -281,6 +285,20 @@ Deno.serve(async (req) => {
 
   if (action?.startsWith('crm.')) {
     if (!['admin','owner','manager'].includes(me.role)) return json({ error: 'crm_forbidden' }, 403);
+    if (action === 'crm.intake.preview') {
+      if (typeof p.text !== 'string' || !p.text.trim() || p.text.length > 12000) return json({error:'crm_bad_data'},400);
+      const key = Deno.env.get('GIGACHAT_AUTH_KEY')?.trim();
+      if (!key) return json({error:'reader_unavailable'},503);
+      formReader ??= createGigaChat({key, scope:Deno.env.get('GIGACHAT_SCOPE') || undefined, model:Deno.env.get('GIGACHAT_MODEL') || undefined});
+      try {
+        const draft = await formReader.complete(readingInstructions + '\nДля формы приведи имя явно названного клиента к именительному падежу. Запиши полное многословное название модели и названную версию. Учитывай разговорные обозначения кузова, года и бюджета. Минимальный год и максимальный пробег являются границами фильтров. Сумма бюджета относится к budget.', {task:'lead', source:p.text.trim()});
+        const checked = await db.rpc('bot_read_fields', {lead:true, f:draft.fields});
+        if (checked.error) return json({error:'reader_invalid_draft'},422);
+        return json({fields:checked.data, question:String(draft.question || '').slice(0,400)});
+      } catch {
+        return json({error:'reader_unavailable'},503);
+      }
+    }
     if (action === 'crm.client' || action === 'crm.contact.save') {
       const uuid = (v: unknown) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
       const allowed = action === 'crm.client' ? ['id'] : ['id','version','token','result','note','data'];

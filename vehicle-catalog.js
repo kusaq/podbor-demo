@@ -146,9 +146,37 @@
     }
   }
   customElements.define('dealer-vehicle-catalog',DealerCatalog);
+  // Match a complete catalog make/model in running text, including spoken body designations.
+  function spoken(value) {
+    return clean(value).replace(/(?:четыре|четыр[её]х)(?= |двер)/gu,'4')
+      .replace(/4\s*(?:door|дверн[а-я]*|двери)(?= |$)/gu,'4')
+      .replace(/купе/gu,'coupe').replace(/амг/gu,'amg').replace(/гт/gu,'gt');
+  }
+  async function fromMessage(text) {
+    await load();
+    const source = ' ' + spoken(text) + ' ';
+    const brands = makes.filter(m => [m.name,m.alias].some(v=>v && source.includes(' '+spoken(v)+' ')));
+    if (brands.length !== 1) return null;
+    const make = brands[0];
+    const found = [];
+    for (const [model,alias] of make.models) {
+      for (const brand of [make.name,make.alias].filter(Boolean)) {
+        for (const title of [model,alias].filter(Boolean)) {
+          const key = ' ' + spoken(brand + ' ' + title) + ' ';
+          if (source.includes(key)) found.push({model,key});
+        }
+      }
+    }
+    const longest = found.filter(hit=>!found.some(other=>other.key.length>hit.key.length && other.key.startsWith(hit.key)));
+    if (!longest.length || new Set(longest.map(hit=>hit.model)).size !== 1) return null;
+    const {model,key} = longest[0];
+    const tail = source.slice(source.indexOf(key)+key.length);
+    const version = tail.match(/^(\d{2,3})\s+(?=год\s+\d)/u);
+    return {brand:make.name, model:make.name+' '+model, ...(version ? {trim:version[1]} : {})};
+  }
   function canonicalMake(value){
     const normalized=clean(value);
     return makes?.find(m=>clean(m.name)===normalized)?.name||makes?.find(m=>m.alias&&clean(m.alias)===normalized)?.name||value.trim();
   }
-  window.VehicleCatalog={open,connect,load,canonicalMake};
+  window.VehicleCatalog={open,connect,load,canonicalMake,fromMessage};
 })();

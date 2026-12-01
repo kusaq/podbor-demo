@@ -10,9 +10,9 @@
 <script defer src="assets/pdf-lib.min.js"></script>
 <script defer src="assets/fontkit.umd.min.js"></script>
 <link rel="stylesheet" href="vehicle-catalog.css?v=20261126">
-<script defer src="vehicle-catalog.js?v=20261126"></script>
+<script defer src="vehicle-catalog.js?v=20261201"></script>
 <link rel="stylesheet" href="lot-tools.css?v=20261126">
-<script defer src="lot-tools.js?v=20261126"></script>
+<script defer src="lot-tools.js?v=20261201"></script>
 <script defer src="lot-review.js?v=20261125routing"></script>
 <script defer src="pdf.js?v=20261126"></script>
 <script defer src="admin-workflow.js?v=20261126"></script>
@@ -393,11 +393,11 @@ var API_KEY = 'sb_publishable_YH4c53SnOnZWnRXwNNnB2Q_vijUYTYi';
 function online() { return !!(API_URL && TG && TG.initData); }
 async function call(action, payload) {
   if(action==='crm.save'&&payload?.search&&S.canRoute&&!payload.search.recipients){
-    const picked=await window.PodborLotTools.route(call,{...payload.search,model:payload.data.model},true,S.role);
+    const picked=await window.PodborLotTools.route(call,{...payload.search,model:payload.data.model,filters:window.PodborLotTools.requestFilters(payload.data,payload.search)},true,S.role);
     if(!picked)throw new Error('Создание отменено');
     payload={...payload,search:{...payload.search,...picked}};
   }
-  var controller = new AbortController(), timer = setTimeout(function () { controller.abort(); }, 20000);
+  var controller = new AbortController(), timer = setTimeout(function () { controller.abort(); }, action==='crm.intake.preview'?55000:20000);
   return fetch(API_URL, { signal: controller.signal, method: 'POST', headers: { 'content-type': 'application/json', apikey: API_KEY, authorization: 'Bearer ' + API_KEY }, body: JSON.stringify({ initData: TG.initData, action: action, payload: payload || {} }) })
     .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) { var e = new Error(j.error || ('HTTP ' + r.status)); e.code = j.error || 'http'; throw e; } return j; }); }).finally(function () { clearTimeout(timer); });
 }
@@ -464,7 +464,7 @@ var S = {
   screen: 'login', stack: [], role: 'manager', loginStep: 0, remember: true,
   login: 'm.kravets', password: 'demo-pass', code: '',
   leadMode: 'form', leadText: '',
-  leadParsed: false, anketa: false, legal: '', pay: '', fName: '', fPhone: '',
+  leadReadBusy: false, leadReadNotice: '', fFilters: {}, leadParsed: false, anketa: false, legal: '', pay: '', fName: '', fPhone: '',
   dictation: 'Камри семидесятая рестайлинг, двадцать первый или двадцать третий год, белая, можно серую, пробег до шестидесяти тысяч, бюджет три двести под ключ',
   recording: false, parsed: false, trim: '',
   supArrived: 2, stockOn: true, marketOn: true,
@@ -659,14 +659,14 @@ function formatClientPhone(value){var digits=String(value||'').replace(/\D/g,'')
 function vLead() {
   if(!S.fPhone)S.fPhone='+7';
   var h = '<div class="scroll"><div class="seg"><button class="'+(S.leadMode==='form'?'on':'')+'" data-a="leadMode" data-v="form">Заполнить форму</button><button class="'+(S.leadMode==='quick'?'on':'')+'" data-a="leadMode" data-v="quick">Из сообщения</button></div>';
-  if(S.leadMode==='quick')h += '<div class="card"><label for="lt" class="lbl">Сообщение клиента</label><textarea id="lt" class="inp" data-in="leadText" placeholder="Вставьте текст клиента">'+esc(S.leadText)+'</textarea><button class="btn white" data-a="fillLeadText">Заполнить пустые поля по тексту</button></div>';
+  if(S.leadMode==='quick')h += '<div class="card"><label for="lt" class="lbl">Сообщение клиента</label><textarea id="lt" class="inp" data-in="leadText" maxlength="12000" placeholder="Вставьте текст клиента">'+esc(S.leadText)+'</textarea><button class="btn white" data-a="fillLeadText"'+(S.leadReadBusy?' disabled':'')+'>'+(S.leadReadBusy?'Разбираем сообщение…':'Заполнить пустые поля по тексту')+'</button>'+(S.leadReadNotice?'<p data-lead-notice role="status" class="cm">'+esc(S.leadReadNotice)+'</p>':'')+'</div>';
   h += '<div class="card">'+
     requestField('fn','Имя клиента','fName','Имя клиента') + requestField('fp','Телефон','fPhone','+7 900 000 00 00','tel') +
     '<div class="vehicle-entry">'+requestField('fm','Марка и модель','fModel','Toyota Camry')+'<button type="button" class="vehicle-browse" data-vehicle-field="fm">Выбрать из каталога</button></div>' + requestField('fb','Бюджет, ₽','fBudget','3200000','number') + '</div>';
   h += '<div class="card"><button class="btn white sb" aria-expanded="'+!!S.leadDetails+'" data-a="leadDetails">Пожелания к машине'+ic('down')+'</button>';
   if(S.leadDetails)h += requestField('fg','Поколение','fGeneration','XV70') + requestField('fy','Годы','fYears','2021-2023') +
     requestField('fk','Пробег до, км','fMileage','60000','number') + (online()?requestField('fc','Цвет','fColor','Белый')+
-    requestField('ftr','Комплектация','fTrim','Prestige')+requestField('fbrand','Марка для рассылки','fBrand','По названию модели'):
+    requestField('ftr','Комплектация','fTrim','Prestige')+requestField('fspec','Другие пожелания','fSpec','Что ещё важно клиенту')+requestField('fbrand','Марка для рассылки','fBrand','По названию модели'):
     requestField('fc','Цвет и комплектация','fSpec','Белый, Prestige'));
   h += '</div>'+anketa()+'<button class="btn white sb" data-a="leadConsent" aria-pressed="'+!!S.fConsent+'">Согласие на обработку данных *<span>'+(S.fConsent?'Получено':'Отметить')+'</span></button>'+
     '<button class="btn b-acc" data-a="leadCreate">'+(online()&&S.canRoute?'Выбрать поставщиков':'Создать заявку')+'</button></div>';
@@ -1363,19 +1363,37 @@ var A = {
   fillLeadText: async function () {
     var source=String(S.leadText||'').trim();
     if(!source){document.getElementById('lt')?.focus();return;}
+    if(S.leadReadBusy)return;
+    const owner=S.me?.id;
+    const current=()=>S.screen==='lead' && S.leadMode==='quick' && S.leadText.trim()===source && S.me?.id===owner;
+    S.leadReadBusy=true;S.leadReadNotice='';render();
     try {
-      var parser=await import('./supabase/functions/telegram-bot/intake.mjs');
-      if(S.screen!=='lead'||S.leadMode!=='quick'||S.leadText.trim()!==source)return;
-      var parsed=parser.intakeFields(source);
-      var mapping={client_name:'fName',phone:'fPhone',model:'fModel',brand:'fBrand',budget:'fBudget',generation:'fGeneration',years:'fYears',mileage:'fMileage',color:'fColor',trim:'fTrim',city:'fCity'};
-      var count=0;
-      Object.keys(mapping).forEach(function(key){
-        var field=mapping[key];
-        if(parsed[key]==null||parsed[key]===''||(S[field]&&!(key==='phone'&&S[field]==='+7')))return;
+      const [parser,catalog,reply]=await Promise.all([
+        import('./lead-form.mjs?v=20261201'),
+        window.VehicleCatalog.fromMessage(source).catch(()=>null),
+        online()?call('crm.intake.preview',{text:source}).catch(error=>{
+          if(['no_access','crm_forbidden','bad_init_data'].includes(error.code))throw error;
+          return null;
+        }):null
+      ]);
+      if(!current())return;
+      const parsed=parser.formLeadFields(source,reply,catalog);
+      const mapping={client_name:'fName',phone:'fPhone',model:'fModel',brand:'fBrand',budget:'fBudget',generation:'fGeneration',years:'fYears',mileage:'fMileage',color:'fColor',trim:'fTrim',city:'fCity',spec:'fSpec'};
+      const manualModel=S.fModel && S.fModel!==parsed.model;
+      let count=0;
+      for(const [key,field] of Object.entries(mapping)){
+        if(parsed[key]==null || parsed[key]==='' || (S[field] && !(key==='phone' && S[field]==='+7')))continue;
+        if(manualModel && ['brand','trim','generation'].includes(key))continue;
         S[field]=key==='phone'?formatClientPhone(parsed.phone):String(parsed[key]);count++;
-      });
-      render();say(count?'Проверьте заполненные поля':'Заполните недостающие данные вручную');
-    }catch{say('Не удалось заполнить по тексту. Данные можно ввести в форме.');}
+        if(key==='model')S.fCatalogModel=S.fModel;
+      }
+      S.fFilters={...parsed.filters,...S.fFilters};
+      if(S.fYears || S.fMileage || S.fTrim || S.fSpec || S.fColor)S.leadDetails=true;
+      const missing=[['fName','имя'],['fPhone','телефон'],['fModel','модель'],['fBudget','бюджет']].filter(([key])=>!S[key] || S[key]==='+7').map(([,label])=>label);
+      const note=missing.length?'Дополните: '+missing.join(', ')+'.':count?'Проверьте заполненные поля.':'Поля уже заполнены.';
+      S.leadReadNotice=[reply?.question,note].filter(Boolean).join(' ');
+    }catch(error){if(current())S.leadReadNotice='Не удалось разобрать сообщение. Проверьте поля и повторите попытку.';}
+    finally{S.leadReadBusy=false;if(S.screen==='lead')render();}
   },
   anketa: function () { set({ anketa: !S.anketa }); },
   leadConsent: function () { set({ fConsent: !S.fConsent }); },
@@ -1397,7 +1415,7 @@ var A = {
     S.cls[key] = { name: name, phone: phone, car: model, status: 'search', reasons: [], main: '', note: '', city: S.fCity || '', purchaseTime: S.fWhen || '', legal: S.legal, payment: S.pay, consentAt: new Date().toISOString() }; REQS.unshift(r);
     if (!saveRequests()) { REQS.shift(); delete S.cls[key]; return; }
     go('request', { requestKey: key });
-    S.fName = ''; S.fPhone = ''; S.fModel = ''; S.fBudget = ''; S.fConsent = false;
+    S.fName = ''; S.fPhone = ''; S.fModel = ''; S.fBudget = ''; S.fConsent = false;S.fFilters={};S.fSpec='';S.leadReadNotice='';
     say(online() ? 'Запрос создан. Сохраняем в Supabase' : 'Запрос сохранён в этом браузере');
   },
   rec: function () { set({ recording: !S.recording }); },
@@ -1572,6 +1590,7 @@ app.addEventListener('vehicle-picked',function(e){if(e.target.id==='fm'){S.fCata
 app.addEventListener('input', function (e) {
   if(e.target.id==='fm'&&S.fCatalogModel&&e.target.value!==S.fCatalogModel){S.fBrand='';S.fCatalogModel='';if(document.getElementById('fbrand'))document.getElementById('fbrand').value='';}
   var t = e.target, k = t.dataset.in;
+  if(S.leadReadNotice && (k==='leadText' || ['fName','fPhone','fModel','fBudget'].includes(k))){S.leadReadNotice='';app.querySelector('[data-lead-notice]')?.remove();}
   if (!k) return;
   if (k === 'login' || k === 'password') {
     S[k] = t.value;
@@ -1771,10 +1790,10 @@ A.leadCreate = function () {
   if (!S.fConsent) { say('Подтвердите получение согласия клиента'); return; }
   S.creatingLead = true; say('Сохраняем заявку в CRM');
   S.createToken=S.createToken||crypto.randomUUID();
-  return call('crm.save', { token:S.createToken,search:{brand:S.fBrand||'',color:S.fColor||'',trim:S.fTrim||''},data: { client_name: name, phone: phone, model: model, budget: Number(S.fBudget), generation: String(S.fGeneration || '').trim(), years: String(S.fYears || '').trim(), mileage: S.fMileage ? Number(S.fMileage) : null, spec: [S.fColor,S.fTrim].filter(Boolean).join(', '), source_text: S.leadMode==='quick'?S.leadText:'', city: S.fCity || '', purchase_time: S.fWhen || '', payment: S.pay, legal: S.legal, consent_at: new Date().toISOString() } }).then(function (j) {
+  return call('crm.save', { token:S.createToken,search:{brand:S.fBrand||'',color:S.fColor||'',trim:S.fTrim||'',filters:S.fFilters},data: { client_name: name, phone: phone, model: model, budget: Number(S.fBudget), generation: String(S.fGeneration || '').trim(), years: String(S.fYears || '').trim(), mileage: S.fMileage ? Number(S.fMileage) : null, spec: [S.fColor,S.fTrim,S.fSpec].filter(Boolean).join(', '), source_text: S.leadMode==='quick'?S.leadText:'', city: S.fCity || '', purchase_time: S.fWhen || '', payment: S.pay, legal: S.legal, consent_at: new Date().toISOString() } }).then(function (j) {
     S.createToken=null;S.fCity='';S.fWhen='';S.pay='';S.legal='';S.anketa=false;S.leadDetails=false;S.leadMode='form';S.fColor='';S.fTrim='';S.fBrand='';S.fGeneration='';S.fYears='';S.fMileage='';S.leadText='';
     S.fCatalogModel='';var key = mergeCrmRequest(j.request); S.crmTotal = (S.crmTotal || 0) + 1;
-    S.fName = ''; S.fPhone = ''; S.fModel = ''; S.fBudget = ''; S.fConsent = false;
+    S.fName = ''; S.fPhone = ''; S.fModel = ''; S.fBudget = ''; S.fConsent = false;S.fFilters={};S.fSpec='';S.leadReadNotice='';
     go('request', { requestKey: key }); say(j.queued?'Заявка сохранена. В очереди на отправку: '+j.queued:'Заявка сохранена без рассылки');return A.loadRealOptions(j.request.id);
   }).catch(function (e) { say(errText(e)); }).then(function () { S.creatingLead = false; render(); });
 };

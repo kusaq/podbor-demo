@@ -22,7 +22,7 @@ const messages = {
 function errorText(e) { return (e.name==='AbortError'?'Сервер не ответил за 20 секунд. Повторите действие.':messages[e.code]) || (e instanceof TypeError ? 'Нет связи с сервером. Проверьте соединение.' : 'Не удалось выполнить действие. Попробуйте ещё раз.'); }
 async function api(action, payload = {}) {
  if(action==='crm.save'&&payload.search&&S.me?.supplier_routing&&!payload.search.recipients){
-  const picked=await window.PodborLotTools.route(api,{...payload.search,model:payload.data.model},true,S.me?.role);
+  const picked=await window.PodborLotTools.route(api,{...payload.search,model:payload.data.model,filters:window.PodborLotTools.requestFilters(payload.data,payload.search)},true,S.me?.role);
   if(!picked){const e=new Error('Отменено');e.code='route_cancelled';throw e;}payload={...payload,search:{...payload.search,...picked}};
  }
  const auth = S.token ? { desktopSession: S.token } : { initData: TG?.initData || '' };

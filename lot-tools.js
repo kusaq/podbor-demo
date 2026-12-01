@@ -77,6 +77,23 @@ window.PodborLotTools=(()=>{
  ]
 };
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ function yearsText({year_from,year_to}){
+  if(year_from && year_to)return String(year_from)===String(year_to)?String(year_from):year_from+'-'+year_to;
+  return year_from?'от '+year_from:year_to?'до '+year_to:'';
+ }
+ function requestFilters(data,search){
+  const filters={...search.filters};
+  const years=String(data.years||'').trim().match(/^(?:(от|с|до)\s+)?((?:19|20)\d{2})(?:\s*[-–—]\s*((?:19|20)\d{2}))?$/iu);
+  if(years){
+   const bound=(years[1]||'').toLowerCase();
+   if(bound!=='до')filters.year_from=Number(years[2]);
+   if(years[3] || !bound || bound==='до')filters.year_to=Number(years[3]||years[2]);
+  }
+  if(data.mileage!=null && data.mileage!=='')filters.mileage_to=Number(data.mileage);
+  const color=spec.color[1].find(name=>name.toLowerCase()===String(search.color||'').toLowerCase());
+  if(color)filters.color=color;
+  return filters;
+ }
  function inputs(values={}){
   return Object.entries(spec).map(([k,[label,setting,max]])=>'<label class="field">'+label+(Array.isArray(setting)?
    '<select data-lot-filter="'+k+'"><option value="">Любой</option>'+setting.map(v=>'<option '+(v===values[k]?'selected':'')+'>'+v+'</option>').join('')+'</select>':
@@ -94,8 +111,13 @@ window.PodborLotTools=(()=>{
  async function route(api,q,creating,role){
   const answer=await api('workflow.recipients',{brand:q.brand,model:q.model,...(q.request_id?{request_id:q.request_id}:{})});
   const list=answer.recipients||[],dlg=document.createElement('dialog');dlg.className='route-dialog';
-  dlg.innerHTML='<form><h2>Получатели запроса</h2><p>Марка · '+esc(answer.brand||'не указана')+'</p>'+
-   (list.length?'<fieldset class="route-people"><legend>Кому отправить</legend>'+list.map(r=>'<label><input name="recipient" type="checkbox" checked value="'+esc(r.key)+'"> '+esc(r.name)+'</label>').join('')+'</fieldset>':(answer.already_contacted?'<p role="status">По всем подходящим поставщикам уже создана рассылка. Переписка доступна в заявке.</p>':'<p class="route-warning" role="status"><strong>Нет поставщика для этой машины</strong><br>'+(['admin','owner'].includes(role)?'Добавьте поставщика или измените его специализацию в разделе «Поставщики».':'Сообщите администратору, какая марка и модель нужны.')+' Заявку можно сохранить и продолжить подбор вручную.</p>'))+
+  const noMatch=!list.length && !answer.already_contacted;
+  const heading=noMatch && creating?'Создать заявку без рассылки?':'Получатели запроса';
+  const car=q.model||answer.brand||'Марка не указана';
+  const help=['admin','owner'].includes(role)?'Подключить марку можно в разделе «Поставщики».':'Попросите администратора подключить поставщика этой марки.';
+  dlg.innerHTML='<form><h2>'+heading+'</h2><p>'+esc(car)+'</p>'+
+   (list.length?'<fieldset class="route-people"><legend>Кому отправить</legend>'+list.map(r=>'<label><input name="recipient" type="checkbox" checked value="'+esc(r.key)+'"> '+esc(r.name)+'</label>').join('')+'</fieldset>':
+    '<p role="status">'+(answer.already_contacted?'Всем подходящим поставщикам уже направлен запрос. Переписка доступна в заявке.':'Для этой машины пока нет получателей. '+(creating?'После сохранения можно добавить вариант вручную. ':'')+help)+'</p>')+
    '<details><summary>Фильтры подбора</summary><div class="lot-filter-fields">'+inputs(q.filters)+'</div></details><div role="alert"></div><footer><button class="btn" type="button" data-cancel>Отмена</button><button class="btn primary" type="submit"></button></footer></form>';
   document.body.append(dlg);const form=dlg.querySelector('form');
   const label=()=>{const n=form.querySelectorAll('[name=recipient]:checked').length;form.querySelector('[type=submit]').textContent=(creating?'Создать заявку':'Сохранить параметры')+(n?' и отправить · '+n:' без рассылки');};label();form.onchange=label;
@@ -133,5 +155,5 @@ window.PodborLotTools=(()=>{
    throw Error('Выберите фото меньшего размера');
   }finally{URL.revokeObjectURL(url);}
  }
- return {spec,inputs,values,ranges,route,matches,imageFile};
+ return {spec,inputs,values,ranges,route,matches,imageFile,requestFilters,yearsText};
 })();
