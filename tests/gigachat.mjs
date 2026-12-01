@@ -69,6 +69,14 @@ assert.deepEqual((await complete('Черновик', { task: 'lead', source: 'Х
   { gearbox: 'Автомат', drive: 'Полный' });
 
 let oauthCalls = 0;
+const leadInput={task:'lead',source:'Ищу Volvo XC90. Телефон сообщу позже, бюджет пока не определил.'};
+const optional={fields:{model:'XC90',phone:'уточнить',budget:0},summary:'Ищет Volvo XC90'};
+reply.message.function_call.arguments=JSON.stringify(optional);
+assert.deepEqual((await complete('Черновик',leadInput)).fields,{model:'XC90'});
+reply.message.function_call.arguments={...optional,fields:{phone:'+7 (999) 001-00-01'}};
+assert.equal((await complete('Черновик',{...leadInput,corrections:'Мой номер 8 999 001-00-01'})).fields.phone,'+7 (999) 001-00-01');
+reply.message.function_call.arguments={fields:{city:'Москва',color:'Белый',filters:{color:'Белый'}},filter_evidence:{color:'Белую'},summary:'Ищет машину',question:'}}'};
+assert.deepEqual(await complete('Черновик',{task:'lead',source:'Ищу Volvo XC90. Белую не хочу.'}),{fields:{filters:{}},summary:'Ищет машину'});
 const {complete: badKey} = createGigaChat({ key: 'wrong', send: async () => {
   oauthCalls++;
   return Response.json({ detail: 'sensitive contents' }, { status: 401 });

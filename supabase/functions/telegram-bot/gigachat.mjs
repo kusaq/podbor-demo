@@ -62,7 +62,10 @@ const filters = {
   type: 'object',
   properties: {
     price_from: number, price_to: number, year_from: number, year_to: number, mileage_from: number, mileage_to: number,
-    color: string, body: string, gearbox: string, drive: string, fuel: string,
+  color: category('Белый','Чёрный','Серый','Серебристый','Синий','Красный','Зелёный','Коричневый','Бежевый','Другой'),
+  body: category('Седан','Хэтчбек','Универсал','Лифтбек','Внедорожник','Кроссовер','Купе','Кабриолет','Минивэн','Пикап','Фургон'),
+  gearbox: category('Автомат','Механика','Робот','Вариатор'),
+  drive: category('Передний','Задний','Полный'), fuel: category('Бензин','Дизель','Гибрид','Электро','Газ'),
   },
 };
 const leadFacts = {
@@ -86,6 +89,7 @@ function readingForm(task) {
       type: 'object',
       properties: {
         fields: { type: 'object', properties: supplier ? supplierFacts : leadFacts, ...(supplier ? { required: ['kind'] } : {}) },
+        ...(supplier ? {price_check:{type:'boolean',description:'Нужен повторный запрос суммы, если порядок цены подозрителен для названной модели, неоднозначен разделитель тысяч или одна сумма дана в двух валютах. Не исправляй цену самостоятельно.'}} : {}),
         ...(!supplier ? { filter_evidence: {
           type: 'object',
           description: 'Для каждого фильтра из fields.filters приведи точную короткую цитату клиента с этим требованием. Например, для gearbox достаточно «на автомате».',
@@ -101,23 +105,57 @@ function readingForm(task) {
 
 function readArguments(choice, form, input) {
   const call = choice?.message?.function_call;
-  const args = call?.arguments;
+  let args = call?.arguments;
+  if (typeof args === 'string') {
+    try { args = JSON.parse(args); } catch { throw Error('gigachat_invalid_draft'); }
+  }
   if (choice?.finish_reason !== 'function_call' || call?.name !== form.name ||
       !args?.fields || typeof args.fields !== 'object' || Array.isArray(args.fields) ||
       typeof args.summary !== 'string' || (args.question != null && typeof args.question !== 'string')) {
     throw Error('gigachat_invalid_draft');
   }
   const {fields, summary, question} = args;
-  if (input.task === 'lead' && fields.filters) {
-    const normalize = text => String(text || '').toLocaleLowerCase('ru').replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+  if (input.task === 'lead') {
+    const normalize = value => String(value || '').toLocaleLowerCase('ru').replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
     const messages = [normalize(input.source), normalize(input.corrections)];
-    for (const [name, value] of Object.entries(fields.filters)) {
+    // Unknown optional fields are sometimes returned as zero or as text such as "уточнить".
+    if (fields.budget != null && !(Number(fields.budget) > 0)) delete fields.budget;
+    if (fields.city && fields.city !== input.previous?.city) {
+      const stem = normalize(fields.city).replace(/[а-яьй]$/u,'');
+      if (!stem || !messages.some(text => text.includes(stem))) delete fields.city;
+    }
+    if (fields.phone != null && fields.phone !== input.previous?.phone) {
+      const lastTen = value => String(value).replace(/\D/g, '').slice(-10);
+      const digits = lastTen(fields.phone);
+      const evidence = [input.source, input.corrections].flatMap(text =>
+        [...String(text || '').matchAll(/(?<!\d)\+?\d(?:[ ()-]*\d){9,14}(?!\d)/g)].map(([phone]) => lastTen(phone)));
+      if (digits.length !== 10 || !evidence.includes(digits)) delete fields.phone;
+    }
+    for (const [name, value] of Object.entries(fields.filters || {})) {
       if (input.previous?.filters?.[name] === value) continue;
       const quote = normalize(args.filter_evidence?.[name]);
-      if (!quote || !messages.some(message => message.includes(quote))) delete fields.filters[name];
+      // The model name alone (e.g. "XC90") is not evidence for a body type or fuel.
+      const vocabulary = {
+        body:/седан|х[эе]тч|универсал|лифтбек|внедорож|кроссовер|купе|coupe|кабриолет|минив[эе]н|пикап|фургон|suv/u,
+        fuel:/бензин|дизел|гибрид|электр|газ|hybrid|diesel|petrol/u,
+        gearbox:/автомат|механик|робот|вариатор|акпп|мкпп|cvt|dsg/u,
+        drive:/передн|задн|полн|4х4|4x4|awd|fwd|rwd|4wd/u
+      };
+      if (!quote || !messages.some(message => message.includes(quote)) || (vocabulary[name] && !vocabulary[name].test(quote))) delete fields.filters[name];
+    }
+    // A real quote can itself be a refusal ("Белую не хочу").
+    const clauses = messages.flatMap(message => message.split(/[,.!?\n;]/));
+    for (const color of [fields.color,fields.filters?.color]) {
+      if (typeof color !== 'string' || !color) continue;
+      const stem = normalize(color).replace(/(?:ый|ой|ий)$/u,'');
+      const mentions = clauses.filter(clause => clause.includes(stem));
+      if (mentions.length && mentions.every(clause => /(?:^|\s)(?:не|кроме|исключая|без)\s/iu.test(clause))) {
+        if (fields.color === color) delete fields.color;
+        if (fields.filters?.color === color) delete fields.filters.color;
+      }
     }
   }
-  return { fields, summary, ...(question ? { question } : {}) };
+  return { fields, summary, ...(input.task==='supplier' && args.price_check===true ? {price_check:true}:{}), ...(question && /\p{L}/u.test(question) ? { question:question.trim() } : {}) };
 }
 
 export function createGigaChat({ key, scope = 'GIGACHAT_API_PERS', model = 'GigaChat-2-Pro', send = sberFetch, now = Date.now, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
@@ -154,7 +192,7 @@ export function createGigaChat({ key, scope = 'GIGACHAT_API_PERS', model = 'Giga
     let instruction = system;
     if (form) {
       const rules = input.task === 'lead'
-        ? 'Названную марку запиши в brand, модель в model. Любой фильтр (в том числе топливо, кузов, привод) допустим только если клиент его назвал. Не заполняй фильтры из общих знаний об автомобилях.'
+        ? 'Названную марку запиши в brand, модель в model. Пропускай неизвестные поля целиком. Не подставляй нули или слова «уточнить». Пробег в км не является ценой в рублях. Отрицание цвета запиши в spec. Любой фильтр (в том числе топливо, кузов, привод) допустим только если клиент его назвал. Не заполняй фильтры из общих знаний об автомобилях.'
         : 'Для kind=quote заполни purchase числом и обязательно currency кодом. В logistics запиши только отдельно названную доставку. Для kind=clarification заполни только kind и передай оговорки в summary.';
       instruction += '\nВерни результат в аргументах функции. ' + rules;
     }

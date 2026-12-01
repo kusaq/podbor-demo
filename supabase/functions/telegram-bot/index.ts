@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { BotEngine, privateUpdate, cleanContact, supplierTemplate, boundedBytes, validateIntent, structuredReply } from './core.mjs';
 import { intakeFields, intakePreview } from './intake.mjs';
 import { createGigaChat, probeGigaChat } from './gigachat.mjs';
+import { checkSupplierQuote } from './supplier-quote.mjs';
 import { readingInstructions } from './reading.mjs';
 import { searchSource } from './sources.mjs';
 import { createOffer } from './pdf.mjs';
@@ -74,17 +75,18 @@ function listFooter(name:string,page:number,more:boolean){
  if(more)pages.push(button('Дальше','nav:'+name+':'+(page+1)));
  return [...(pages.length?[pages]:[]),[menuButton]];
 }
-async function requestList(a:any,page=0){
+async function requestList(a:any,page=0,sort='updated'){
  if(a.role==='supplier')return threadList(a,page);
- const j=await rpc('crm_list_requests',{p_actor:a.tg_id,p_query:'',p_status:'',p_assignee:'',p_archived:false,p_page:Math.floor(page/10)});
+ const j=await rpc('crm_list_requests_sorted',{p_actor:a.tg_id,p_query:'',p_status:'',p_assignee:'',p_archived:false,p_page:Math.floor(page/10),p_sort:sort});
  const offset=page%10*10;
  const rows=(j.requests||[]).slice(offset,offset+10).map((r:any)=>[button(r.model+' · '+r.client_name,'request:'+r.id)]);
  if(!j.total)rows.push([button('Новая заявка','nav:new',true)]);
- await notice(a,j.total?'Выберите заявку.':'Заявок пока нет.',[...rows,...listFooter('requests',page,(page+1)*10<j.total)],globalScope);
+ const sortButtons=[button((sort==='created'?'✓ ':'')+'По созданию','nav:created:0'),button((sort==='updated'?'✓ ':'')+'По обновлению','nav:requests:0')];
+ await notice(a,j.total?'Выберите заявку. Сначала самые свежие.':'Заявок пока нет.',[...rows,sortButtons,...listFooter(sort==='created'?'created':'requests',page,(page+1)*10<j.total)],globalScope);
 }
 async function threadList(a:any,page=0){
  const visible=await rpc('bot_list_dialogs',{p_actor:a.tg_id,p_page:page});
- const rows=visible.slice(0,10).map((t:any)=>[button(t.model+' · '+t.label,'thread:'+t.id)]);
+ const rows=visible.slice(0,10).map((t:any)=>[button(a.role==='supplier'?t.label+' · '+t.model:t.model+' · '+t.label,'thread:'+t.id)]);
  const empty=a.role==='supplier'?'Запросов пока нет. Новый запрос придёт сюда, когда салон отправит вам запрос.':'Переписок пока нет. Выберите получателей в заявке, чтобы отправить первый запрос.';
  if(!visible.length&&a.role!=='supplier')rows.push([button('К заявкам','nav:requests:0',true)]);
  await notice(a,visible.length?'Выберите диалог.':empty,[...rows,...listFooter('threads',page,visible.length>10)],globalScope);
@@ -130,7 +132,7 @@ async function readMessage(a:any,m:any,job:number,forceNew=false){
  }
  if(!work?.handled)return false;
  if(!work.lease)return true;
- const input={task:lead?'lead':'supplier',source:work.source,corrections:work.additions,previous:work.previous,previous_summary:work.summary,question:work.question};
+ const input={task:lead?'lead':'supplier',source:work.source,corrections:work.additions,previous:work.previous,previous_summary:work.summary,draft_question:work.draft_question,question:work.question};
  try{
   let answer;
   if(prepared&&!work.additions){
@@ -143,6 +145,7 @@ async function readMessage(a:any,m:any,job:number,forceNew=false){
   }else if(AI){
    answer=await aiJSON(readingInstructions,input);
   }else throw Error('local_reader');
+  if(!lead)answer=checkSupplierQuote(input,answer);
   await rpc('bot_read_finish',{p_job:job,p_lease:work.lease,p_summary:String(answer.summary||''),p_fields:answer.fields,p_question:answer.question||''});
  }catch{
   const scheduled=await rpc('bot_read_retry',{p_job:job,p_lease:work.lease});
@@ -299,7 +302,7 @@ const ports:any={
 };
 const engine=new BotEngine(ports);
 function deliveryBody(row:any){
- const {section:eventSection,option,...body}=row.body;
+ const {section:eventSection,option,direct_reply,...body}=row.body;
  if(!row.request_id)return body;
  const section=eventSection||({feedback:'feedback',contact:'client',listing:'calls',escalation:'thread',supplier:'supplier'} as Record<string,string>)[row.reminder]||(row.dedupe_key?.startsWith('received:')?'thread':'');
  if(!section)return body;
@@ -316,7 +319,14 @@ async function authorizeDelivery(row:any){
  }
  if(row.reminder){const due=await result(db.from('workflow_due').select('key').eq('key',row.dedupe_key).eq('recipient',row.chat_id).maybeSingle());if(!due)return false;}const recipient=await actor(row.chat_id);if(!recipient?.active)return false;if((row.dedupe_key?.startsWith('intake:')||(row.dedupe_key?.startsWith('reading:')&&!row.thread_id))&&(!['manager','owner','admin'].includes(recipient.role)||recipient.company_id!==row.scope_company_id))return false;if(row.scope_company_id&&recipient.role!=='supplier'&&row.scope_company_id!==recipient.company_id)return false;if(row.proposal_id){const q=await result(db.from('bot_proposals').select('company_id,actor_id,request_id').eq('id',row.proposal_id).single());const owner=await actor(q.actor_id);if(!owner?.active||owner.company_id!==q.company_id||!['admin','owner','manager'].includes(owner.role))return false;if(q.request_id)await rpc('crm_request_detail',{p_actor:owner.tg_id,p_id:q.request_id});}if(row.request_id&&!row.thread_id){await rpc('crm_request_detail',{p_actor:row.actor_id,p_id:row.request_id});await rpc('crm_request_detail',{p_actor:row.chat_id,p_id:row.request_id});}if(!row.thread_id)return row.actor_id?!!(await actor(row.actor_id))?.active:true;
  const j=await rpc('bot_thread_access',{p_actor:row.actor_id,p_thread:row.thread_id});
-   if(row.dedupe_key?.startsWith('received:')&&(await companyOperations(j.thread.company_id)).muted_events.includes('reply'))return false;
+   if(row.dedupe_key?.startsWith('received:')){
+     if(row.body.direct_reply===true){
+       if(recipient.company_id!==j.thread.company_id||!['owner','admin','manager'].includes(recipient.role))return false;
+       await rpc('crm_request_detail',{p_actor:recipient.tg_id,p_id:j.thread.request_id});
+       return true;
+     }
+     if((await companyOperations(j.thread.company_id)).muted_events.includes('reply'))return false;
+   }
    if(recipient.role==='supplier'){
    if(String(j.thread.supplier_id)!==String(recipient.tg_id))return false;
    if(String(row.actor_id)===String(row.chat_id)&&!row.reminder)return true;
@@ -324,13 +334,13 @@ async function authorizeDelivery(row:any){
    const profile=await result(db.from('bot_supplier_profiles').select('active').eq('user_id',recipient.tg_id).maybeSingle());
    return profile?.active===true;
  }return (!row.reminder&&String(row.actor_id)===String(recipient.tg_id))||String(j.manager)===String(recipient.tg_id);}
-async function deliver(){const rows=await result(db.from('bot_outbox').select('*').eq('state','pending').order('created_at').limit(10));for(const row of rows){let sending=false;try{if(!await authorizeDelivery(row)){await result(db.from('bot_outbox').update({state:'failed',error_code:'access_changed'}).eq('id',row.id).eq('state','pending'));continue;}
+async function deliver(){const rows=await result(db.from('bot_outbox').select('*').eq('state','pending').order('created_at').limit(10));for(const row of rows){let claimedHere=false, attempted=false;try{if(!await authorizeDelivery(row)){await result(db.from('bot_outbox').update({state:'failed',error_code:'access_changed'}).eq('id',row.id).eq('state','pending'));continue;}
   // CAS ensures only one worker sends. A crash after this point is reconciled manually, never blindly replayed.
-  const claimed=await result(db.from('bot_outbox').update({state:'sending'}).eq('id',row.id).eq('state','pending').select('id').maybeSingle());if(!claimed)continue;sending=true;let sent:any;
-  if(row.body.offer_id){const offer=(await rpc('crm_backend',{p_actor:row.actor_id,p_action:'offer.get',p:{id:row.body.offer_id}})).offer;let letterhead:any=null;if(offer.letterhead_id){const asset=(await rpc('crm_backend',{p_actor:row.actor_id,p_action:'asset.get',p:{id:offer.letterhead_id}})).asset;letterhead={type:asset.type,data:asset.data};}const bytes=await createOffer({...offer.model,number:offer.number,letterhead},async(id:string)=>(await rpc('crm_workflow',{p_actor:row.actor_id,p_action:'photo',p:{request_id:offer.request_id,id}})).data);const form=new FormData();form.append('chat_id',String(row.chat_id));form.append('caption',row.body.caption);form.append('document',new Blob([bytes],{type:'application/pdf'}),'КП-'+offer.number+'.pdf');const r=await fetch('https://api.telegram.org/bot'+BOT+'/sendDocument',{method:'POST',body:form,signal:AbortSignal.timeout(30000)});const j=await r.json();if(!j.ok)throw Error('telegram_'+(j.error_code||r.status));sent=j.result;
-  }else sent=await tg('sendMessage',{...deliveryBody(row),chat_id:row.chat_id});
+  const claimed=await result(db.from('bot_outbox').update({state:'sending'}).eq('id',row.id).eq('state','pending').select('id').maybeSingle());if(!claimed)continue;claimedHere=true;let sent:any;
+  if(row.body.offer_id){const offer=(await rpc('crm_backend',{p_actor:row.actor_id,p_action:'offer.get',p:{id:row.body.offer_id}})).offer;let letterhead:any=null;if(offer.letterhead_id){const asset=(await rpc('crm_backend',{p_actor:row.actor_id,p_action:'asset.get',p:{id:offer.letterhead_id}})).asset;letterhead={type:asset.type,data:asset.data};}const bytes=await createOffer({...offer.model,number:offer.number,letterhead},async(id:string)=>(await rpc('crm_workflow',{p_actor:row.actor_id,p_action:'photo',p:{request_id:offer.request_id,id}})).data);const form=new FormData();form.append('chat_id',String(row.chat_id));form.append('caption',row.body.caption);form.append('document',new Blob([bytes],{type:'application/pdf'}),'КП-'+offer.number+'.pdf');attempted=true;const r=await fetch('https://api.telegram.org/bot'+BOT+'/sendDocument',{method:'POST',body:form,signal:AbortSignal.timeout(30000)});const j=await r.json();if(!j.ok)throw Error('telegram_'+(j.error_code||r.status));sent=j.result;
+  }else {const body={...deliveryBody(row),chat_id:row.chat_id};attempted=true;sent=await tg('sendMessage',body);}
   await result(db.from('bot_outbox').update({state:'sent',telegram_message_id:sent.message_id}).eq('id',row.id));
- }catch{await result(db.from('bot_outbox').update({state:sending?'uncertain':'failed',error_code:sending?'delivery_needs_review':'delivery_error'}).eq('id',row.id));}}
+ }catch{await result(db.from('bot_outbox').update({state:attempted?'uncertain':'failed',error_code:attempted?'delivery_needs_review':'delivery_error'}).eq('id',row.id).eq('state',claimedHere?'sending':'pending'));}}
 }
 async function drainSources(){
  const accounts=JSON.parse(env('SEARCH_ACCOUNTS')||'{}');

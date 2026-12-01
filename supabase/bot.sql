@@ -164,21 +164,46 @@ revoke all on function public.bot_claim_job(),public.bot_thread_access(bigint,uu
 grant execute on function public.bot_claim_job(),public.bot_thread_access(bigint,uuid),public.bot_confirm(bigint,uuid,boolean) to service_role;
 
 -- Page dialogs after applying the same role scope as the request card.
+-- A supplier reply belongs to a question only when Telegram links the original incoming
+-- message to that delivered question. Confirming an older draft later cannot change its target.
+create or replace function public.bot_followup_reply(p_thread uuid,p_job bigint)
+returns table(question_id uuid,author bigint,question_text text)
+language sql stable security invoker set search_path=public,pg_temp as $$
+ select b.id,b.actor_id,m.sanitized_text from bot_jobs j
+ join bot_threads t on t.id=p_thread and t.supplier_id=j.actor_id
+ join bot_outbox b on b.thread_id=t.id and b.chat_id=j.actor_id and b.state='sent'
+  and b.dedupe_key like 'reply:%' and b.telegram_message_id::text=j.payload#>>'{message,reply_to_message,message_id}'
+ join bot_messages m on m.id=b.message_id and m.thread_id=t.id
+ where j.id=p_job and b.created_at<=j.created_at limit 1
+$$;
+create or replace function public.bot_pending_followup(p_thread uuid)
+returns text language sql stable security invoker set search_path=public,pg_temp as $$
+ select b.state from bot_outbox b join bot_threads t on t.id=b.thread_id
+ where b.thread_id=p_thread and b.chat_id=t.supplier_id and b.dedupe_key like 'reply:%'
+ and not exists(select 1 from bot_messages m join bot_jobs j on j.id=m.job_id
+   where m.thread_id=t.id and m.actor_id=t.supplier_id and j.created_at>=b.created_at
+   and nullif(m.sanitized_text,'') is not null and b.telegram_message_id::text=j.payload#>>'{message,reply_to_message,message_id}')
+ order by b.created_at desc,b.id limit 1
+$$;
+revoke all on function public.bot_followup_reply(uuid,bigint),public.bot_pending_followup(uuid) from public,anon,authenticated;
+grant execute on function public.bot_followup_reply(uuid,bigint),public.bot_pending_followup(uuid) to service_role;
+
 create or replace function public.bot_list_dialogs(p_actor bigint,p_page integer default 0)
 returns table(id uuid, model text, label text)
 language sql stable security invoker set search_path=public,pg_temp as $$
  select t.id,r.model,
-   case when a.role='supplier' then '№ '||right(t.code,6)
+   case when a.role='supplier' then to_char(coalesce(first_send.created_at,r.created_at) at time zone 'Europe/Moscow','DD.MM.YYYY HH24:MI')||' МСК'||case when bot_pending_followup(t.id)='sent' then ' · ждут ответа' else '' end
         when s.company_id=a.company_id then s.name
-        else 'Поставщик '||right(t.code,6) end
+        else 'Поставщик · '||to_char(r.created_at at time zone 'Europe/Moscow','DD.MM.YYYY HH24:MI')||' МСК' end
  from app_users a join bot_threads t on
    (a.role='supplier' and t.supplier_id=a.tg_id) or
    (a.role in ('owner','admin','manager') and t.company_id=a.company_id)
  join crm_requests r on r.id=t.request_id and r.company_id=t.company_id
+ left join bot_outbox first_send on first_send.dedupe_key='dispatch:'||t.id
  join app_users s on s.tg_id=t.supplier_id
  where a.tg_id=p_actor and a.active and r.archived_at is null and
    (a.role<>'manager' or r.assigned_to=a.tg_id)
- order by r.updated_at desc,t.id
+ order by case when a.role='supplier' then coalesce(first_send.created_at,r.created_at) else r.updated_at end desc,t.id
  limit 11 offset (10*greatest(0,least(p_page,99999)))
 $$;
 revoke all on function public.bot_list_dialogs(bigint,integer) from public,anon,authenticated;

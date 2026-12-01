@@ -14,10 +14,10 @@ export class BotEngine{
   if(u.callback_query){const data=String(u.callback_query.data||'');
    if(data==='nav:home'){await this.p.help(actor);return;}
    if(data==='nav:new'&&actor.role!=='supplier'){await this.p.intakeMessage(actor,{text:'/new'},job.id,true);return;}
-   const review=data.match(/^rd(yes|no|edit):(.+)$/);
+   const review=data.match(/^rd(yes|send|no|edit):(.+)$/);
    if(review){if(UUID.test(review[2]))await this.p.readDecision(actor,job.id,review[2],review[1]);return;}
-   const list=data.match(/^nav:(requests|threads):(\d{1,5})$/);
-   if(list){if(list[1]==='threads'||actor.role==='supplier')await this.p.threads(actor,Number(list[2]));else await this.p.requests(actor,Number(list[2]));return;}
+   const list=data.match(/^nav:(requests|created|threads):(\d{1,5})$/);
+   if(list){if(list[1]==='threads'||actor.role==='supplier')await this.p.threads(actor,Number(list[2]));else await this.p.requests(actor,Number(list[2]),list[1]==='created'?'created':'updated');return;}
    if(/^(leadpick|leadpage):/.test(data)){const [act,id,index]=data.split(':');if(UUID.test(id)&&/^\d{1,6}$/.test(index)&&actor.role!=='supplier')await this.p.intakeRoute(actor,job.id,id,act==='leadpick'?'toggle':'page',Number(index));return;}if(/^(leadok|leadno):/.test(data)){const [action,id]=data.split(':');if(UUID.test(id)&&actor.role!=='supplier')await this.p.intakeDecision(actor,job.id,id,action==='leadok');return;}if(/^(confirm|cancel):/.test(data)){const [action,id]=data.split(':');if(!UUID.test(id))return;await this.p.decide(actor,id,action==='confirm');return;}if(data.startsWith('addpic:')){const id=data.slice(7);if(UUID.test(id)&&actor.role==='supplier')await this.p.attachPhotos(actor,id);return;}if(data.startsWith('review:')){const id=data.slice(7);if(UUID.test(id)&&actor.role!=='supplier')await this.p.reviewSupplier(actor,id);return;}if(data.startsWith('request:')){const id=data.slice(8);if(!UUID.test(id))return;await this.p.selectRequest(actor,id);return;}if(data.startsWith('thread:')){const id=data.slice(7);if(!UUID.test(id))return;await this.p.selectThread(actor,id);return;}return;}
   let m=u.message;if(!m)return;let original=m.text||m.caption||'';if(/^\/(start|help)(?:@\w+)?$/.test(original.trim())){await this.p.help(actor);return;}
   if(/^\/requests(?:@\w+)?$/.test(original.trim())){await this.p.requests(actor);return;}

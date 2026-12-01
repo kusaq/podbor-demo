@@ -1,6 +1,30 @@
 import assert from 'node:assert/strict';
 import {structuredReply,BotEngine} from '../supabase/functions/telegram-bot/core.mjs';
 import {searchSource} from '../supabase/functions/telegram-bot/sources.mjs';
+import {intakeFields} from '../supabase/functions/telegram-bot/intake.mjs';
+import {formLeadFields} from '../lead-form.mjs';
+import {checkSupplierQuote} from '../supabase/functions/telegram-bot/supplier-quote.mjs';
+const supplierInput={source:'GT Mercedes, пробег 110.000, цвет синий. Стоит $9.500 по курсу на сегодня плюс-минус 88 + 750.000 все остальные накладные расходы чтобы под ключ доставить.'};
+const incorrectQuote={fields:{kind:'quote',model:'Mercedes-Benz AMG GT',mileage:110000,purchase:9500,currency:'USD',logistics:750000,quote_mode:'turnkey',term:'плюс-минус 88 дней'},summary:'Доставка включена. Срок 88 дней.',question:'}}'};
+const pending=checkSupplierQuote(supplierInput,incorrectQuote);
+assert.match(pending.question,/9\s500 USD/);assert.doesNotMatch(pending.question,/срок поставки/);assert.doesNotMatch(pending.summary,/88|включена/);
+assert.equal(pending.fields.term,undefined);assert.equal(pending.fields.logistics,undefined);assert.equal(pending.fields.quote_mode,undefined);
+const part=checkSupplierQuote({...supplierInput,corrections:'950000 в рублях уже пересчёт. Срок 90 дней.'},incorrectQuote);
+assert.equal(part.fields.term,'90 дней');assert.match(part.question,/окончательная цена/);assert.equal(part.fields.purchase,950000);
+const clarified=checkSupplierQuote({...supplierInput,corrections:'950000 в рублях уже пересчёт.\nИтого под ключ: 1 700 000 RUB. Срок 90 дней.'},incorrectQuote);
+assert.deepEqual([clarified.fields.purchase,clarified.fields.currency,clarified.fields.quote_mode,clarified.fields.term,clarified.question],[1700000,'RUB','turnkey','90 дней','']);
+const answeredFinal=checkSupplierQuote({...supplierInput,corrections:'950000 в рублях уже пересчёт. Срок 90 дней.\nДа окончательная',draft_question:part.question,previous:part.fields},incorrectQuote);
+assert.deepEqual([answeredFinal.fields.purchase,answeredFinal.fields.currency,answeredFinal.fields.quote_mode,answeredFinal.fields.term,answeredFinal.question],[950000,'RUB','turnkey','90 дней','']);
+const conflict=checkSupplierQuote({...supplierInput,corrections:'950000 в рублях уже пересчёт.\nДа окончательная',draft_question:'Это окончательная цена или добавить 750000 рублей?',previous:{purchase:95000,currency:'RUB'}},incorrectQuote);
+assert.equal(conflict.fields.purchase,950000);assert.match(conflict.question,/другая сумма/);assert.equal(conflict.fields.quote_mode,undefined);
+const cleanReply=checkSupplierQuote({source:'Доставка отдельно.'},{fields:{kind:'clarification'},summary:'Доставка отдельно.',question:'}}'});
+assert.equal(cleanReply.question,'');
+const withoutBudget='Ищу Volvo XC90. Пробег до 80 тыс км. С бюджетом ещё не определился. Белую не хочу.';
+for (const fields of [intakeFields(withoutBudget), formLeadFields(withoutBudget,null,null)]) {
+ assert.equal(fields.mileage,80000);assert.equal(fields.budget,undefined);assert.equal(fields.color,undefined);
+}
+assert.equal(intakeFields('Бюджет 2 450 000 руб. Пробег до 85 тыс км').budget,2450000);
+assert.equal(intakeFields('Ищу Toyota Camry до 2 млн.').budget,2000000);
 const m='Toyota Camry';
 assert.deepEqual(structuredReply('Год: 2022\nПробег: 38 000 км\nЦена: 1 800 000 JPY\nСрок: 45 дней',m).parsed,{model:m,years:'2022',mileage:38000,purchase:1800000,currency:'JPY',term:'45 дней'});
 assert.equal(structuredReply('Цена: 100 JPY\nКонтакт: @seller',m),null);

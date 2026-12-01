@@ -124,12 +124,14 @@
       let data;
       try {
         data = await loadPhoto(id);
-        if (!data) return null;
-        return /^data:image\/png[;,]/i.test(data) ? await doc.embedPng(data) : await doc.embedJpg(data);
-      } catch {
-        // A removed or unreadable attachment should not hide the remaining cars and photos.
-        return null;
+      } catch (error) {
+        if ((error?.code || error?.message) === 'crm_not_found') return null;
+        throw error;
       }
+      if (!data) return null;
+      try {
+        return /^data:image\/png[;,]/i.test(data) ? await doc.embedPng(data) : await doc.embedJpg(data);
+      } catch { return null; } // An unreadable attachment can still use the missing-photo layout.
     }
 
     function photo(image, x, top, w, h) {

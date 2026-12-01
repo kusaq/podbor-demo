@@ -353,7 +353,7 @@ end $$;
 
 create or replace function public.workflow_receive(p_actor bigint,p_thread uuid,p_job bigint,p_album text,p_text text,p_parsed jsonb,p_jpeg text)
 returns jsonb language plpgsql security invoker set search_path=public,pg_temp as $$
-declare t bot_threads; m bot_messages; manager bigint; group_key text:=nullif(p_album,''); inbound jsonb; prior bot_messages;
+declare t bot_threads; m bot_messages; manager bigint; group_key text:=nullif(p_album,''); inbound jsonb; prior bot_messages; q record; car_name text;
 begin
  perform bot_thread_access(p_actor,p_thread);
  select * into strict t from bot_threads where id=p_thread and supplier_id=p_actor for update;
@@ -393,10 +393,12 @@ begin
  if p_jpeg is not null then
   insert into supplier_photos(message_id,job_id,jpeg) values(m.id,p_job,p_jpeg) on conflict(job_id) do nothing;
  end if;
- select assigned_to into manager from crm_requests where id=t.request_id;
- if manager is not null and not (select (operations->'muted_events') ? 'reply' from app_companies where id=t.company_id) then
+ select assigned_to,model into manager,car_name from crm_requests where id=t.request_id;
+ select * into q from bot_followup_reply(t.id,m.job_id);
+ if q.author is not null and exists(select 1 from app_users u where u.tg_id=q.author and u.active and u.company_id=t.company_id and (u.role in ('owner','admin') or u.role='manager' and u.tg_id=manager)) then manager:=q.author; end if;
+ if manager is not null and (q.question_id is not null or not (select (operations->'muted_events') ? 'reply' from app_companies where id=t.company_id)) then
   insert into bot_outbox(chat_id,actor_id,thread_id,request_id,dedupe_key,body) values(manager,p_actor,t.id,t.request_id,'received:'||m.id,
-   jsonb_build_object('text','Ответ поставщика по запросу '||t.code||E'\n'||coalesce(nullif(m.sanitized_text,''),'Получены фотографии. Откройте подбор в CRM.'),
+   jsonb_build_object('direct_reply',q.question_id is not null,'text',case when q.question_id is not null then 'Ответ на вопрос · ' else 'Обновление по заявке · ' end||car_name||E'\n'||coalesce(nullif(m.sanitized_text,''),'Получены фотографии. Откройте подбор в CRM.'),
     'reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Открыть диалог','callback_data','thread:'||t.id)))))) on conflict(dedupe_key) do nothing;
  end if;
  return jsonb_build_object('id',m.id,'thread_id',t.id);
@@ -440,7 +442,7 @@ begin
   return jsonb_build_object('eligible',workflow_has_recipient(r),
    'threads',coalesce((select jsonb_agg(jsonb_build_object('id',th.id,'name',case when su.company_id=r.company_id then su.name else 'Поставщик '||right(md5(su.tg_id::text),6) end,
     'state',(select b.state from bot_outbox b where b.thread_id=th.id and b.chat_id=th.supplier_id order by b.created_at,b.id limit 1),
-    'replied',exists(select 1 from bot_messages msg where msg.thread_id=th.id and msg.actor_id=th.supplier_id)) order by th.code)
+    'followup',bot_pending_followup(th.id),'replied',exists(select 1 from bot_messages msg where msg.thread_id=th.id and msg.actor_id=th.supplier_id)) order by th.code)
     from bot_threads th join app_users su on su.tg_id=th.supplier_id where th.request_id=r.id),'[]'));
  end if;
  if p_action='recipients' then
@@ -518,7 +520,7 @@ begin
    'sources',coalesce((select jsonb_agg((to_jsonb(s)-'request_id') || case when (co.operations->'active_sources') ? s.source then '{}'::jsonb else '{"state":"disabled"}'::jsonb end) from search_sources s join app_companies co on co.id=r.company_id where s.request_id=r.id),'[]'),
    'threads',coalesce((select jsonb_agg(jsonb_build_object('id',th.id,'code',th.code,
     'name',case when su.company_id=a.company_id then su.name else 'Поставщик '||right(md5(su.tg_id::text),6) end,
-    'terms',to_jsonb(tr)-'company_id'-'supplier_id',
+    'terms',to_jsonb(tr)-'company_id'-'supplier_id','followup',bot_pending_followup(th.id),
     'delivery',(select b.state from bot_outbox b where b.thread_id=th.id and b.chat_id=th.supplier_id order by created_at,id limit 1),
     'messages',coalesce((select jsonb_agg(jsonb_build_object('id',z.id,'incoming',z.actor_id=th.supplier_id,'text',z.sanitized_text,
      'parsed',z.parsed,'at',z.created_at,'option_id',z.option_id,
@@ -587,9 +589,9 @@ begin
   body:=trim(p->>'text');
   if length(body) not between 1 and 2500 or body is null or p->>'token' is null then raise exception 'backend_bad_data'; end if;
   k:='reply:'||p_actor||':'||(p->>'token')::uuid;
-  if exists(select 1 from bot_outbox where dedupe_key=k and (thread_id<>t.id or bot_outbox.body->>'text'<>('Запрос '||t.code||E'\n'||trim(p->>'text')))) then raise exception 'crm_conflict'; end if;
+  if exists(select 1 from bot_outbox b join bot_messages bm on bm.id=b.message_id where b.dedupe_key=k and (b.thread_id<>t.id or bm.sanitized_text<>trim(p->>'text'))) then raise exception 'crm_conflict'; end if;
   insert into bot_outbox(chat_id,actor_id,thread_id,dedupe_key,body) values(t.supplier_id,p_actor,t.id,k,
-   jsonb_build_object('text','Запрос '||t.code||E'\n'||body)) on conflict(dedupe_key) do nothing;
+   jsonb_build_object('text','Менеджер ждёт ответа · '||r.model||E'\n\n'||body,'reply_markup',jsonb_build_object('force_reply',true,'input_field_placeholder','Ответ на вопрос менеджера'))) on conflict(dedupe_key) do nothing;
   if found then
    insert into bot_messages(thread_id,actor_id,sanitized_text) values(t.id,p_actor,body) returning * into m;
    update bot_outbox set message_id=m.id where dedupe_key=k;

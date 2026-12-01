@@ -14,11 +14,11 @@
 <link rel="stylesheet" href="lot-tools.css?v=20261126">
 <script defer src="lot-tools.js?v=20261201"></script>
 <script defer src="lot-review.js?v=20261125routing"></script>
-<script defer src="supabase/functions/telegram-bot/offer-layout.js?v=20261130"></script>
+<script defer src="supabase/functions/telegram-bot/offer-layout.js?v=20261201b"></script>
 <script defer src="pdf.js?v=20261130"></script>
-<script defer src="admin-workflow.js?v=20261126"></script>
+<script defer src="admin-workflow.js?v=20261201chat"></script>
 <script defer src="admin-domain.js?v=20261130kp"></script>
-<script defer src="request-progress.js?v=20261126"></script>
+<script defer src="request-progress.js?v=20261201chat"></script>
 <script defer src="mini-work.js?v=20261126"></script>
 <link rel="stylesheet" href="mini-work.css?v=20261126">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -473,7 +473,7 @@ function enter() {
 var S = {
   screen: 'login', stack: [], role: 'manager', loginStep: 0, remember: true,
   login: 'm.kravets', password: 'demo-pass', code: '',
-  leadMode: 'form', leadText: '',
+  crmSort:'updated', leadMode: 'form', leadText: '',
   leadReadBusy: false, leadReadNotice: '', fFilters: {}, leadParsed: false, anketa: false, legal: '', pay: '', fName: '', fPhone: '',
   dictation: 'Камри семидесятая рестайлинг, двадцать первый или двадцать третий год, белая, можно серую, пробег до шестидесяти тысяч, бюджет три двести под ключ',
   recording: false, parsed: false, trim: '',
@@ -657,6 +657,7 @@ function vList() {
         '<div style="flex:1"><b>ООО «Вектор» слился?</b><p>Думает ' + days(S.cls.bmw.days) + ' по BMW X5</p></div>' + ic('next', 'i-s') + '</button>' : '';
   return '<div class="scroll" data-k="list">' + exampleSwitch() +
     (online() && S.me && S.me.role !== 'supplier' ? '<div class="row sb"><button class="btn b-pri b-sm" data-a="goLead">Новая заявка</button><span class="cm">' + (S.crmTotal || 0) + ' заявок</span><button class="btn b-sm" data-a="refreshCrm">Обновить</button></div>' : '') +
+    (online()&&!S.showExamples?'<div class="field"><label for="requestSort">Сортировка заявок</label><select class="inp" id="requestSort"><option value="updated"'+(S.crmSort==='updated'?' selected':'')+'>По дате обновления</option><option value="created"'+(S.crmSort==='created'?' selected':'')+'>По дате создания</option></select></div>':'') +
     (S.searchOpen ? '<div class="field"><label for="requestSearch">Найти запрос</label><input id="requestSearch" class="inp" data-in="searchQuery" value="' + esc(S.searchQuery) + '" placeholder="Модель, клиент или телефон"></div>' : '') + banner +
     '<div class="pills">' + pills + '</div>' + (items ? '<div class="group">' + items + '</div>' : '<div class="card" style="align-items:center;padding:24px"><span class="cm">Заявок не найдено</span></div>') + (online() && ((S.crmPage || 0) + 1) * 100 < (S.crmTotal || 0) ? '<button class="btn white" data-a="moreCrm">Ещё заявки CRM</button>' : '') + '</div>';
 }
@@ -1379,10 +1380,10 @@ var A = {
     S.leadReadBusy=true;S.leadReadNotice='';render();
     try {
       const [parser,catalog,reply]=await Promise.all([
-        import('./lead-form.mjs?v=20261201'),
+        import('./lead-form.mjs?v=20261201b'),
         window.VehicleCatalog.fromMessage(source).catch(()=>null),
         online()?call('crm.intake.preview',{text:source}).catch(error=>{
-          if(['no_access','crm_forbidden','bad_init_data'].includes(error.code))throw error;
+          if(error.code && !['reader_invalid_draft','reader_unavailable','http'].includes(error.code))throw error;
           return null;
         }):null
       ]);
@@ -1401,7 +1402,7 @@ var A = {
       if(S.fYears || S.fMileage || S.fTrim || S.fSpec || S.fColor)S.leadDetails=true;
       const missing=[['fName','имя'],['fPhone','телефон'],['fModel','модель'],['fBudget','бюджет']].filter(([key])=>!S[key] || S[key]==='+7').map(([,label])=>label);
       const note=missing.length?'Дополните: '+missing.join(', ')+'.':count?'Проверьте заполненные поля.':'Поля уже заполнены.';
-      S.leadReadNotice=[reply?.question,note].filter(Boolean).join(' ');
+      S.leadReadNotice=[online()&&(!reply||reply.reader==='basic')?'Доступен базовый разбор. Проверьте пожелания клиента.':'',reply?.question,note].filter(Boolean).join(' ');
     }catch(error){if(current())S.leadReadNotice='Не удалось разобрать сообщение. Проверьте поля и повторите попытку.';}
     finally{S.leadReadBusy=false;if(S.screen==='lead')render();}
   },
@@ -1595,7 +1596,7 @@ app.addEventListener('submit',async function(event){
  try{if(await window.PodborLots.saveCall(form,S.callListings,r.crmId,call)){await loadCallGroup();say('Звонок сохранён');}}catch(e){say(errText(e));}finally{S.callSaving=false;button.disabled=false;}
 });
 app.addEventListener('click',function(e){var link=e.target.closest('[data-customer-call]');if(!link)return;if(S.crmStatusBusy||link.getAttribute('aria-disabled')==='true'){e.preventDefault();return}var key=link.dataset.customerCall;if(!clientRequest(key)||!clientRequest(key).crmId){say('История звонков доступна в рабочих заявках CRM');return}var opening=S.screen==='clientRecord'&&S.clientKey===key?loadClientRecord(key):A.openClient(key);opening.then(function(){if(S.clientError||S.clientKey!==key||S.clientBusy||S.screen!=='clientRecord')return;scrollPositions['status:'+key]=0;A.openStatus(key);S.contactMode=true;S.contactToken=crypto.randomUUID();S.contactResult='';S.contactNote='';S.contactNext='';S.contactError='';render();});});
-app.addEventListener('change', function (e) { if (e.target.id === 'letterhead') uploadLetterhead(e.target.files && e.target.files[0]); });
+app.addEventListener('change', function (e) { if(e.target.id==='requestSort'){S.crmSort=e.target.value==='created'?'created':'updated';loadCrmRequests().then(render).catch(err=>say(errText(err)));return;} if (e.target.id === 'letterhead') uploadLetterhead(e.target.files && e.target.files[0]); });
 app.addEventListener('vehicle-picked',function(e){if(e.target.id==='fm'){S.fCatalogModel=e.target.value;S.fBrand=e.detail.make;if(document.getElementById('fbrand'))document.getElementById('fbrand').value=S.fBrand;}});
 app.addEventListener('input', function (e) {
   if(e.target.id==='fm'&&S.fCatalogModel&&e.target.value!==S.fCatalogModel){S.fBrand='';S.fCatalogModel='';if(document.getElementById('fbrand'))document.getElementById('fbrand').value='';}
@@ -1752,21 +1753,27 @@ function mergeCrmRequest(row) {
   var key = crmKey(row.id), old = REQS.filter(function (r) { return r.key === key; })[0];
   var request = { key: key, custom: true, crmId: row.id, crmVersion: row.version, title: row.model, budget: Number(row.budget), generation: row.generation, years: row.years, mileage: row.mileage == null ? '' : row.mileage, spec: row.spec, sourceText: row.source_text,
     mgr: row.assigned_name || (old && String(old.assignedTo)===String(row.assigned_to) ? old.mgr : '') || (String(row.assigned_to) === String(S.me && S.me.id) ? S.me.name : row.assigned_to ? 'ID ' + row.assigned_to : 'Без ответственного'), assignedTo: row.assigned_to, nextContactAt: row.next_contact_at,
-    when: new Date(row.updated_at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }), search: ['заявка CRM', 'info'] };
+    when: new Date(S.crmSort==='created'?row.created_at:row.updated_at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }), search: ['заявка CRM', 'info'] };
   S.cls[key] = { name: row.client_name, phone: row.phone, car: row.model, status: row.status, reasons: row.reasons || [], main: row.main_reason || '', note: row.note || '', city: row.city, payment: row.payment, legal: row.legal, purchaseTime: row.purchase_time, consentAt: row.consent_at };
   if (old) REQS = REQS.map(function (r) { return r.key === key ? request : r; }); else REQS.unshift(request);
   return key;
 }
+var crmListRevision=0;
 function loadCrmRequests(more) {
   if (!online() || !S.me || S.me.role === 'supplier') return Promise.resolve();
+  var revision=++crmListRevision,sort=S.crmSort;
   var page = more ? (S.crmPage || 0) + 1 : 0;
-  return (more ? Promise.resolve() : call('crm.import')).then(function () { return call('crm.list', { page: page }); }).then(function (j) {
+  return (more ? Promise.resolve() : call('crm.import')).then(function () { return call('crm.list', { page: page,sort:sort }); }).then(function (j) {
+    if(revision!==crmListRevision || sort!==S.crmSort)return;
     if (!more) {
       // The original personal state is preserved in user_workspaces.legacy_backup by the import RPC.
       REQS = REQS.filter(function (r) { return !r.custom; });
       Object.keys(S.cls).forEach(function (k) { if (/^local-/.test(k)) delete S.cls[k]; });
     }
-    (j.requests || []).forEach(mergeCrmRequest);
+    const batch=(j.requests || []).map(mergeCrmRequest);
+    const fetched=new Set(batch), byKey=new Map(REQS.map(r=>[r.key,r]));
+    const retained=REQS.filter(r=>r.crmId && !fetched.has(r.key));
+    REQS=retained.concat(batch.map(key=>byKey.get(key)),REQS.filter(r=>!r.crmId));
     S.companyReasons=j.loss_reasons||['Другое'];
     S.crmPage = page; S.crmTotal = j.total || 0;
   });

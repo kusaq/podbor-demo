@@ -5,11 +5,6 @@ function localFields(source) {
   const client = source.match(/(?:^|\s)для клиента\s+([А-ЯЁ][а-яё-]{1,39})(?=[\s,.;!?]|$)/u);
   if (!fields.client_name && client && /[бвгджзклмнпрстфхцчшщ]а$/u.test(client[1])) fields.client_name = client[1].slice(0, -1);
 
-  const budget = source.match(/бюджет(?:ом)?\s*[:,]?\s*(?:(?:где[- ]то|примерно|около|в районе|до|порядка)\s+)*(\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?\s*(?:млн|миллион[а-я]*|тыс[а-я.]*)?)(?!\d)/iu);
-  if (budget) {
-    const value = intakeFields('Бюджет: ' + budget[1]).budget;
-    if (value) fields.budget = value;
-  }
   const shortYear = source.match(/(?:^|\s)год\s+(\d{2}|(?:19|20)\d{2})(?:-?(?:й|ый|ой))?\s+(минимум|максимум)(?=[\s.,;!?]|$)/iu);
   if (!fields.years && shortYear) {
     const n = Number(shortYear[1]);

@@ -36,10 +36,7 @@ $$;
 
 create or replace function public.bot_read_question(d public.bot_readings)
 returns text language sql stable security invoker set search_path=public,pg_temp as $$
- select left(bm.sanitized_text,1000) from bot_jobs j join bot_outbox b on b.thread_id=d.thread_id and b.chat_id=d.actor_id
- join bot_messages bm on bm.id=b.message_id and bm.thread_id=d.thread_id where j.id=d.root_job and b.state='sent' and bm.actor_id<>d.actor_id
- and b.created_at<=j.created_at and (j.payload#>>'{message,reply_to_message,message_id}' is null or b.telegram_message_id::text=j.payload#>>'{message,reply_to_message,message_id}')
- order by b.created_at desc limit 1
+ select left(question_text,1000) from bot_followup_reply(d.thread_id,d.root_job)
 $$;
 revoke all on function public.bot_read_question(public.bot_readings) from public,anon,authenticated;
 grant execute on function public.bot_read_question(public.bot_readings) to service_role;
@@ -65,6 +62,8 @@ begin
  select * into prior from bot_readings where actor_id=p_actor and company_id=co and thread_id is not distinct from p_thread
  and state in ('ready','editing','waiting') and (p_thread is null or state='editing' or (state='ready' and question<>'') or (state='waiting' and root_job<>job_id))
  order by job_id desc limit 1 for update;
+ if p_thread is not null and prior.job_id is not null and
+   exists(select 1 from bot_followup_reply(p_thread,p_job) new_q where new_q.question_id is distinct from (select question_id from bot_followup_reply(p_thread,prior.root_job))) then prior:=null; end if;
  if p_thread is null then select * into legacy from bot_intakes where company_id=co and user_id=p_actor for update; end if;
  if p_new and prior.state='editing' and (m?'forward_origin' or m?'forward_from' or m?'forward_date') and coalesce(m->>'text','') !~* '^/new([[:space:]]|@|$)' then p_new:=false; end if;
  if not p_new and p_thread is null and prior.job_id is null and legacy.user_id is null then return '{"handled":false}'; end if;
@@ -87,14 +86,14 @@ begin
  end if;
  if legacy.user_id is not null then delete from bot_intakes where user_id=p_actor; end if;
  if p_jpeg is not null and (p_thread is null or length(p_jpeg)>350000 or not m?'photo') then raise exception 'invalid_photo'; end if;
- insert into bot_readings(job_id,root_job,actor_id,company_id,thread_id,state,source,additions,fields,summary,jpeg,lease,retry_at)
- values(p_job,root_id,p_actor,co,p_thread,'waiting',coalesce(nullif(src,''),raw),additions,base||coalesce(p_seed,'{}'),case when p_new then '' else coalesce(prior.summary,'') end,case when p_new then p_jpeg else coalesce(p_jpeg,prior.jpeg) end,
+ insert into bot_readings(job_id,root_job,actor_id,company_id,thread_id,state,source,additions,fields,summary,question,jpeg,lease,retry_at)
+ values(p_job,root_id,p_actor,co,p_thread,'waiting',coalesce(nullif(src,''),raw),additions,base||coalesce(p_seed,'{}'),case when p_new then '' else coalesce(prior.summary,'') end,case when p_new then '' else coalesce(prior.question,'') end,case when p_new then p_jpeg else coalesce(p_jpeg,prior.jpeg) end,
  case when p_inline then gen_random_uuid() end,case when p_inline then now()+interval '2 minutes' else now() end) returning * into d;
  if not p_inline then
   acknowledged:=case when p_thread is null then 'Разбираю пожелания клиента. Пришлю параметры на проверку.' else 'Разбираю ответ. Перед отправкой менеджеру покажу, что понял.' end;
   insert into bot_outbox(chat_id,actor_id,scope_company_id,thread_id,dedupe_key,body) values(p_actor,p_actor,co,p_thread,'reading:wait:'||p_job,jsonb_build_object('text',acknowledged));
  end if;
- return jsonb_build_object('handled',true,'lease',d.lease,'source',d.source,'additions',d.additions,'previous',d.fields,'summary',d.summary,'question',bot_read_question(d));
+ return jsonb_build_object('handled',true,'lease',d.lease,'source',d.source,'additions',d.additions,'previous',d.fields,'summary',d.summary,'draft_question',d.question,'question',bot_read_question(d));
 end $$;
 
 create or replace function public.bot_read_claim(p_company uuid)
@@ -107,7 +106,7 @@ begin
  update bot_readings set lease=gen_random_uuid(),retry_at=now()+interval '10 minutes' where job_id=d.job_id returning * into d;
  select payload->'message',transcript into m,voice_text from bot_jobs where id=d.job_id;
  return jsonb_build_object('task',case when d.thread_id is null then 'lead' else 'supplier' end,'job_id',d.job_id::text,'lease',d.lease,
- 'kind',case when m?'voice' and nullif(voice_text,'') is null then 'voice' else 'text' end,'source',d.source,'corrections',d.additions,'previous',d.fields,'previous_summary',d.summary,'question',bot_read_question(d));
+ 'kind',case when m?'voice' and nullif(voice_text,'') is null then 'voice' else 'text' end,'source',d.source,'corrections',d.additions,'previous',d.fields,'previous_summary',d.summary,'draft_question',d.question,'question',bot_read_question(d));
 end $$;
 
 create or replace function public.bot_read_audio_ref(p_job bigint,p_lease uuid)
@@ -188,8 +187,8 @@ begin
  if lead then
   select string_agg(label,', ' order by pos) into missing from (values (1,'client_name','имя'),(2,'phone','телефон'),(3,'brand','марку'),(4,'model','модель'),(5,'budget','бюджет')) as needed(pos,k,label) where not facts?k;
  end if;
- prompt:=coalesce(nullif(trim(p_question),''),case when missing is not null then 'Уточните одним сообщением: '||missing||'.' when facts->>'kind'='unintelligible' then 'Повторите сообщение текстом или голосом.' end,'');
- msg:=case when lead then 'Правильно понял заявку?' else 'Правильно понял ваш ответ?' end;
+ prompt:=coalesce(case when p_question ~ '[[:alpha:]]' then nullif(trim(p_question),'') end,case when missing is not null then 'Уточните одним сообщением: '||missing||'.' when facts->>'kind'='unintelligible' then 'Повторите сообщение текстом или голосом.' end,'');
+ msg:=case when lead then 'Правильно понял заявку?' when bot_read_question(d) is not null then 'Черновик ответа менеджеру'||E'\nВопрос: '||bot_read_question(d) else 'Черновик обновления по заявке' end;
  select transcript into voice_text from bot_jobs where id=p_job and (payload->'message')?'voice';
  if nullif(trim(voice_text),'') is not null then
   msg:=msg||E'\n\nРасшифровка\n'||left(voice_text,600)||case when length(voice_text)>600 then '…' else '' end;
@@ -198,7 +197,9 @@ begin
  if bot_read_lines(facts)<>'' then msg:=msg||E'\n\n'||bot_read_lines(facts); end if;
  if prompt<>'' then msg:=msg||E'\n\n'||prompt; end if;
  buttons:=jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Уточнить','callback_data','rdedit:'||d.revision),jsonb_build_object('text','Нет, отменить','callback_data','rdno:'||d.revision)));
- buttons:=jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Да, всё верно','style','primary','callback_data','rdyes:'||d.revision)))||buttons;
+ if lead or prompt='' then
+  buttons:=jsonb_build_array(jsonb_build_array(jsonb_build_object('text',case when lead then 'Да, всё верно' when bot_read_question(d) is not null then 'Отправить ответ менеджеру' else 'Передать обновление менеджеру' end,'style','primary','callback_data',(case when lead then 'rdyes:' else 'rdsend:' end)||d.revision)))||buttons;
+ end if;
  update bot_readings set state='ready',fields=facts,summary=trim(p_summary),question=prompt,
  source=case when source='' then trim(p_summary) else source end where job_id=p_job;
  insert into bot_outbox(chat_id,actor_id,thread_id,scope_company_id,dedupe_key,body) values(d.actor_id,d.actor_id,d.thread_id,d.company_id,'reading:preview:'||p_job,
@@ -222,7 +223,12 @@ begin
   delete from bot_read_photos where root_job=d.root_job;
   note:='Черновик отменён.';
   kb:=jsonb_build_object('reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text','В меню','callback_data','nav:home')))));
- elsif p_action='edit' or (p_action='yes' and d.question<>'') then
+ elsif d.thread_id is not null and p_action='yes' and d.state='ready' and d.question !~ '[[:alpha:]]' then
+  update bot_readings set question='' where job_id=d.job_id;
+  note:='Черновик сохранён у вас. Передать его менеджеру?';
+  kb:=jsonb_build_object('reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text',case when bot_read_question(d) is not null then 'Отправить ответ менеджеру' else 'Передать обновление менеджеру' end,'callback_data','rdsend:'||d.revision),jsonb_build_object('text','Уточнить','callback_data','rdedit:'||d.revision)))));
+ elsif p_action='edit' or (p_action in ('yes','send') and d.question<>'') then
+  if d.state='editing' then return; end if;
   if d.thread_id is not null then
    update bot_readings set state='ready' where actor_id=p_actor and thread_id=d.thread_id and state='editing' and job_id<>d.job_id;
    insert into bot_context(user_id,company_id,thread_id,request_id,dialogue) select p_actor,d.company_id,t.id,t.request_id,'[]'::jsonb from bot_threads t where t.id=d.thread_id
@@ -230,7 +236,7 @@ begin
   end if;
   update bot_readings set state='editing' where job_id=d.job_id;
   note:=coalesce(nullif(d.question,''),'Напишите все уточнения одним сообщением. Затем я покажу обновлённый разбор.');
- elsif p_action='yes' and d.state='ready' and d.question='' then
+ elsif ((d.thread_id is null and p_action='yes') or (d.thread_id is not null and p_action='send')) and d.state='ready' and d.question='' then
   if d.thread_id is null then
    perform bot_intake(p_actor,p_job,'save',jsonb_build_object('previous',null,'fresh',true,'fields',d.fields,'ready',true,'source',d.source,
     'preview','Параметры подтверждены.'||E'\n'||bot_read_lines(d.fields)||E'\n\nПроверьте получателей и согласие клиента перед созданием заявки.'));
@@ -245,7 +251,7 @@ begin
    perform workflow_receive(p_actor,d.thread_id,photo.job_id,m->>'media_group_id','',null,photo.jpeg);
   end loop;
   delete from bot_read_photos where root_job=d.root_job;
-  note:='Ответ отправлен менеджеру в этой заявке.';
+  note:=case when bot_read_question(d) is not null then 'Ответ на вопрос отправлен менеджеру.' else 'Обновление передано менеджеру в этой заявке.' end;
   kb:=jsonb_build_object('reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Добавить фото','callback_data','addpic:'||(receipt->>'id'))))));
  else note:='Пришлите уточнение и проверьте обновлённый разбор.';
  end if;

@@ -199,7 +199,7 @@ revoke all on function public.crm_import_workspace(bigint) from public,anon,auth
 grant execute on function public.crm_import_workspace(bigint) to service_role;
 create index if not exists app_users_company on public.app_users(company_id);
 
-create or replace function public.crm_list_requests(p_actor bigint,p_query text default '',p_status text default '',p_assignee text default '',p_archived boolean default false,p_page integer default 0)
+create or replace function public.crm_list_requests_sorted(p_actor bigint,p_query text,p_status text,p_assignee text,p_archived boolean,p_page integer,p_sort text)
 returns jsonb language plpgsql stable security invoker set search_path=public,pg_temp as $$
 declare actor public.app_users%rowtype; result jsonb;
 begin
@@ -212,16 +212,23 @@ begin
  ), filtered as (
   select * from base where (p_query='' or client_name ilike '%'||p_query||'%' or phone ilike '%'||p_query||'%' or model ilike '%'||p_query||'%')
    and (p_status='' or status=p_status or (p_status='overdue' and next_contact_at<now() and status in ('search','think'))) and (p_assignee='' or (p_assignee='unassigned' and assigned_to is null) or assigned_to::text=p_assignee)
- ), paged as (select * from filtered order by updated_at desc,id limit 100 offset greatest(0,p_page)*100)
+ ), paged as (select * from filtered order by case when p_sort='created' then created_at else updated_at end desc,id limit 100 offset greatest(0,p_page)*100)
  select jsonb_build_object(
   'loss_reasons',(select operations->'loss_reasons' from app_companies where id=actor.company_id),
-  'requests',coalesce((select jsonb_agg(to_jsonb(paged)) from paged),'[]'::jsonb),
+  'requests',coalesce((select jsonb_agg(to_jsonb(paged) order by case when p_sort='created' then created_at else updated_at end desc,id) from paged),'[]'::jsonb),
   'total',(select count(*) from filtered),
   'summary',(select jsonb_build_object('total',count(*),'search',count(*) filter(where status='search'),'think',count(*) filter(where status='think'),'lost',count(*) filter(where status='lost'),'won',count(*) filter(where status='won'),'unassigned',count(*) filter(where assigned_to is null),'overdue',count(*) filter(where next_contact_at<now() and status in ('search','think'))) from base),
   'workload',coalesce((select jsonb_agg(x) from (select assigned_to,assigned_name,assigned_active,count(*) as total,count(*) filter(where status in ('search','think')) as active_count from base group by assigned_to,assigned_name,assigned_active order by active_count desc) x),'[]'::jsonb)
  ) into result;
  return result;
 end $$;
+revoke all on function public.crm_list_requests_sorted(bigint,text,text,text,boolean,integer,text) from public,anon,authenticated;
+grant execute on function public.crm_list_requests_sorted(bigint,text,text,text,boolean,integer,text) to service_role;
+
+create or replace function public.crm_list_requests(p_actor bigint,p_query text default '',p_status text default '',p_assignee text default '',p_archived boolean default false,p_page integer default 0)
+returns jsonb language sql stable security invoker set search_path=public,pg_temp as $$
+ select public.crm_list_requests_sorted(p_actor,p_query,p_status,p_assignee,p_archived,p_page,'updated')
+$$;
 revoke all on function public.crm_list_requests(bigint,text,text,text,boolean,integer) from public,anon,authenticated;
 grant execute on function public.crm_list_requests(bigint,text,text,text,boolean,integer) to service_role;
 

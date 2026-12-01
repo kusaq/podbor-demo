@@ -22,8 +22,9 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),{webcrypto,rand
   if(url.endsWith('/getWebhookInfo'))return Response.json({ok:true,result:{url:webhookUrl,pending_update_count:2}});
   if(url.endsWith('/setWebhook')){const params=JSON.parse(options.body);registrations.push(params);webhookUrl=params.url;return Response.json({ok:true,result:true});}
   if(url.endsWith('/getFile')&&JSON.parse(options.body).file_id==='test-ogg')return Response.json({ok:true,result:{file_path:'voice/file_1.oga'}});if(url.endsWith('/voice/file_1.oga'))return new Response(new TextEncoder().encode('OggSfixture'));if(url.endsWith('/getFile'))return Response.json({ok:true,result:{file_path:'photos/file_1.jpg'}});if(url.includes('/file/bot'))return new Response(new Uint8Array([255,216,255,1,2]));if(url.endsWith('/audio/transcriptions')){assert(options.body instanceof FormData);return Response.json({text:'Создай заявку Toyota Camry'})}if(url.endsWith('/chat/completions')){const b=JSON.parse(options.body);const content=b.messages[0].content.startsWith('Найди')?{spans:[]}:{action:'create_request',fields:{client_name:'Private client',phone:'89991234567',model:'Camry',brand:'toyota',budget:3500000,generation:'XV70',years:'2021-2023',color:'Белый',trim:'Любая'},text:''};return Response.json({choices:[{message:{content:JSON.stringify(content)}}]})}if(url.endsWith('/sendMessage')){const b=JSON.parse(options.body);messages.push(b);return Response.json({ok:true,result:{message_id:messages.length}})}throw Error('Unexpected network '+url)}
+ const {checkSupplierQuote}=await import('../supabase/functions/telegram-bot/supplier-quote.mjs');
  const {readingInstructions}=await import('../supabase/functions/telegram-bot/reading.mjs');
- const globals={readingInstructions,createClient:()=>db,BotEngine,privateUpdate,cleanContact,supplierTemplate,boundedBytes,validateIntent,structuredReply,btoa,createOffer:()=>{throw Error('PDF not expected')},Deno:{env:{get:k=>config[k]},serve:f=>serve=f},EdgeRuntime:{waitUntil:p=>background.push(p)},crypto:webcrypto,fetch:fetchFake,URL,Request,Response,Blob,FormData,AbortSignal,TextEncoder,TextDecoder,Uint8Array,console};
+ const globals={readingInstructions,checkSupplierQuote,createClient:()=>db,BotEngine,privateUpdate,cleanContact,supplierTemplate,boundedBytes,validateIntent,structuredReply,btoa,createOffer:()=>{throw Error('PDF not expected')},Deno:{env:{get:k=>config[k]},serve:f=>serve=f},EdgeRuntime:{waitUntil:p=>background.push(p)},crypto:webcrypto,fetch:fetchFake,URL,Request,Response,Blob,FormData,AbortSignal,TextEncoder,TextDecoder,Uint8Array,console};
  let source=fs.readFileSync('supabase/functions/telegram-bot/index.ts','utf8').replace(/^import .*;\n/gm,'');source=stripTypeScriptTypes(source,{mode:'transform'});vm.runInNewContext(source,globals);
  const request=(body,secret='s'.repeat(40))=>new Request('https://unit.invalid/telegram-bot',{method:'POST',headers:{'x-telegram-bot-api-secret-token':secret},body:JSON.stringify(body)});
  const update={update_id:1,message:{chat:{id:100,type:'private'},from:{id:100},text:'Создай заявку Toyota Camry'}};assert.equal((await serve(request(update,'bad'))).status,403);assert.equal(rows.bot_jobs.length,0);assert.equal((await serve(request(update))).status,200);await Promise.all(background);assert.equal(rows.bot_jobs[0].state,'done');assert.equal(reviews.length,1);assert.equal(reviews[0].p_fields.budget,3500000);assert.equal(messages.length,0);assert.equal(rows.bot_proposals.length,0);
@@ -109,13 +110,14 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),{webcrypto,rand
    ]};
  const bytes = await createOffer(model, async id => {
    checkedPhotos.push(id);
-   if (id === 'removed') throw Error('photo_missing');
+   if (id === 'removed') throw Error('crm_not_found');
    return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWfoAAAAASUVORK5CYII=';
  });
  const pdf = await PDFLib.PDFDocument.load(bytes);
  assert.equal(pdf.getTitle(), 'КП № 17 от 30 ноября 2026 г.');
  assert.equal(pdf.getPageCount(), 2);
  assert.deepEqual(checkedPhotos, ['removed','png']);
+ await assert.rejects(createOffer(model, async () => { throw Error('network error'); }), /network error/);
  assert(pdf.getPage(0).node.Resources().lookup(PDFLib.PDFName.of('XObject'), PDFLib.PDFDict).keys().length > 0);
  console.log('PASS server PDF: original issue number and date, embedded photo, missing attachment, offline Cyrillic font');
 })().catch(e=>{console.error(e.stack);process.exitCode=1});

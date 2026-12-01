@@ -86,7 +86,7 @@ const cars = [
   ['Mazda','CX-5','мазда','сх-5'],['BMW','X5','бмв','х5'],['Volkswagen','Tiguan','фольксваген','тигуан']
 ];
 function amount(s){
-  const m=s.trim().match(/^(?:до\s*)?(\d[\d \u00a0]*(?:[.,]\d+)?)\s*(млн|миллион[а-я]*|тыс[а-я.]*)?(?:\s*(?:₽|руб[а-я.]*|RUB))?$/iu);
+  const m=s.trim().toLowerCase().match(/^(?:до\s*)?(\d[\d \u00a0\u202f]*(?:[.,]\d+)?)\s*(млн|миллион[а-я]*|тыс[а-я.]*)?(?:\s*(?:₽|руб[а-я.]*|rub))?$/u);
   if(!m)return null;
   const n=Number(m[1].replace(/\s/g,'').replace(',','.'))*(m[2]?m[2].startsWith('м')?1e6:1000:1);
   return n>0&&n<=1e11?n:null;
@@ -112,13 +112,17 @@ export function intakeFields(text,origin,previous){
   const self=value.match(/(?:[Мм]еня зовут|[Мм]о[её] имя)\s+([А-ЯЁ][а-яё-]{1,39})(?:\s+([А-ЯЁ][а-яё-]{1,39}))?/u);
   if(self&&!f.client_name)f.client_name=self.slice(1).filter(Boolean).join(' ');
   const city=value.match(/(?:доставк[ауи]|доставкой)\s+(?:до|в)\s+([А-ЯЁ][а-яё-]{1,50})(?=[\s.,;!?]|$)/u);if(city)f.city=city[1];
-  const money=value.match(/(?:бюджет(?:ом)?\s*(?:до)?\s*|до\s+)(\d[\d \u00a0]*(?:[.,]\d+)?\s*(?:млн|миллион[а-я]*|тыс[а-я.]*|₽|руб[а-я.]*))/iu);if(money&&amount(money[1]))f.budget=amount(money[1]);
+  // An unlabelled limit needs a monetary unit. "Пробег до 80 тыс." is not a price.
+  const labelled=value.match(/бюджет(?:ом)?\s*[:,]?\s*(?:(?:где[- ]то|примерно|около|в районе|до|порядка)\s+)*(\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?(?:\s*(?:млн|миллион[а-я]*|тыс[а-я.]*))?)(?!\d)/iu);
+  const limit=value.match(/(?:^|\s)до\s+(\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?\s*(?:(?:тыс[а-я.]*|млн|миллион[а-я]*)\s*(?:₽|руб[а-я.]*|RUB)|млн|миллион[а-я]*|₽|руб[а-я.]*|RUB))(?=$|[\s,.;!?])/iu);
+  const budget=amount(labelled?.[1] || limit?.[1] || '');if(budget)f.budget=budget;
   const year=value.match(/(?:^|[^\d])((?:19|20)\d{2})(?:\s*[-–]\s*((?:19|20)\d{2}))?(?=\s*(?:г(?:од|\.|\s)|[,.;]|$))/iu);
   if(year){const prefix=value.slice(0,year.index+1).trimEnd().match(/(?:^|\s)(от|с|до)$/iu);f.years=(prefix&&!year[2]?prefix[1]+' ':'')+[year[1],year[2]].filter(Boolean).join('-');}
-  const km=value.match(/пробег[а-я]*\s*(?:до\s*)?(\d[\d ]*)\s*(тыс[а-я.]*)?\s*км/iu);
+  const km=value.match(/пробег[а-я]*\s*[:,]?\s*(?:до\s*)?(\d[\d \u00a0\u202f]*)\s*(тыс[а-я.]*)?\s*км/iu);
   if(km){const n=Number(km[1].replace(/\s/g,''))*(km[2]?1000:1);if(n<=20000000)f.mileage=n;}
   const colors=[['бел','Белый'],['черн','Чёрный'],['чёрн','Чёрный'],['серебрист','Серебристый'],['красн','Красный'],['син','Синий']];
-  const found=colors.filter(([s])=>new RegExp('(?:^|\\s)'+s+'(?:ую|юю|ый|ий|яя|ая)(?:\\s|[,.;]|$)','iu').test(value));if(found.length===1)f.color=found[0][1];
+  const colorClauses=value.split(/[,;.!?\n]+/u).filter(part=>!/(?:^|\s)(?:не|кроме|исключая|без)(?=\s|$)/iu.test(part));
+  const found=colors.filter(([s])=>colorClauses.some(part=>new RegExp('(?:^|\\s)'+s+'(?:ую|юю|ый|ий|яя|ая)(?=\\s|$)','iu').test(part)));if(found.length===1)f.color=found[0][1];
   for(const line of value.split(/[\n;]/)){
     const m=line.trim().match(/^([^:]{1,24}):\s*(.{1,200})$/u);if(!m)continue;
     const label=m[1].trim().toLowerCase().replace(/,?\s*(₽|км)$/i,'');

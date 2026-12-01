@@ -54,7 +54,7 @@ begin
  rev:=bot_read_finish(87109,(item->>'lease')::uuid,'Цена 2450000 рублей, доставка 40000 рублей.',fields||'{"logistics":40000}');
  perform bot_read_decide(84532,87110,old,'yes');
  assert not exists(select 1 from bot_messages where thread_id=th and actor_id=84532);
- perform bot_read_decide(84532,87111,rev,'yes');perform bot_read_decide(84532,87111,rev,'yes');
+ perform bot_read_decide(84532,87111,rev,'send');perform bot_read_decide(84532,87111,rev,'send');
  assert (select count(*) from bot_messages where thread_id=th and actor_id=84532)=1;
  assert (select parsed->>'logistics' from bot_messages where thread_id=th and actor_id=84532)='40000';
  perform bot_read_start(84532,87112,th,false,false,'{}',null);

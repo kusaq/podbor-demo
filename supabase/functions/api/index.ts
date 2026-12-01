@@ -4,6 +4,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import { createGigaChat } from "../telegram-bot/gigachat.mjs";
 import { readingInstructions } from "../telegram-bot/reading.mjs";
+import { intakeFields } from "../telegram-bot/intake.mjs";
 
 let formReader: ReturnType<typeof createGigaChat>;
 
@@ -290,14 +291,21 @@ Deno.serve(async (req) => {
       const key = Deno.env.get('GIGACHAT_AUTH_KEY')?.trim();
       if (!key) return json({error:'reader_unavailable'},503);
       formReader ??= createGigaChat({key, scope:Deno.env.get('GIGACHAT_SCOPE') || undefined, model:Deno.env.get('GIGACHAT_MODEL') || undefined});
-      try {
-        const draft = await formReader.complete(readingInstructions + '\nДля формы приведи имя явно названного клиента к именительному падежу. Запиши полное многословное название модели и названную версию. Учитывай разговорные обозначения кузова, года и бюджета. Минимальный год и максимальный пробег являются границами фильтров. Сумма бюджета относится к budget.', {task:'lead', source:p.text.trim()});
-        const checked = await db.rpc('bot_read_fields', {lead:true, f:draft.fields});
-        if (checked.error) return json({error:'reader_invalid_draft'},422);
-        return json({fields:checked.data, question:String(draft.question || '').slice(0,400)});
-      } catch {
-        return json({error:'reader_unavailable'},503);
+      const instructions = readingInstructions + '\nДля формы приведи имя явно названного клиента к именительному падежу. Сохрани полное название модели и версию. Минимальный год и максимальный пробег запиши в границы фильтров. Сумму бюджета запиши в budget.';
+      const started = Date.now();
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const draft = await formReader.complete(instructions + (attempt ? '\nПредыдущий черновик не прошёл проверку формата. Вызови функцию со структурированными аргументами. Опусти неизвестные и пустые поля, для фильтров выбирай только допустимые значения.' : ''), {task:'lead', source:p.text.trim()});
+          const checked = await db.rpc('bot_read_fields', {lead:true, f:draft.fields});
+          if (!checked.error) return json({fields:checked.data, question:String(draft.question || '').slice(0,400),reader:'gigachat'});
+          if (checked.error.code !== 'P0001') return json({error:'reader_unavailable'},503);
+        } catch (error) {
+          if (!(error instanceof Error) || !['gigachat_invalid_draft','gigachat_incomplete','gigachat_invalid_object'].includes(error.message)) break;
+        }
+        if (attempt || Date.now() - started > 9000) break;
       }
+      const basic = await db.rpc('bot_read_fields', {lead:true, f:intakeFields(p.text.trim())});
+      return basic.error ? json({error:'reader_unavailable'},503) : json({fields:basic.data,question:'',reader:'basic'});
     }
     if (action === 'crm.client' || action === 'crm.contact.save') {
       const uuid = (v: unknown) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -318,7 +326,8 @@ Deno.serve(async (req) => {
     }
     if (action === 'crm.list') {
       const page = Number.isSafeInteger(p.page) && Number(p.page) >= 0 && Number(p.page) <= 10000 ? Number(p.page) : 0;
-      const result = await db.rpc('crm_list_requests', { p_actor: myId, p_query: String(p.query ?? '').slice(0, 200), p_status: String(p.status ?? ''), p_assignee: String(p.assignee ?? ''), p_archived: p.archived === true, p_page: page });
+      if (p.sort != null && !['updated','created'].includes(String(p.sort))) return json({error:'crm_bad_data'},400);
+      const result = await db.rpc('crm_list_requests_sorted', { p_sort:p.sort ?? 'updated', p_actor: myId, p_query: String(p.query ?? '').slice(0, 200), p_status: String(p.status ?? ''), p_assignee: String(p.assignee ?? ''), p_archived: p.archived === true, p_page: page });
       return result.error ? crmError(result.error) : json(result.data);
     }
     if (action === 'crm.save') {
