@@ -1,3 +1,4 @@
+import {newLeadMessage} from './routing.mjs';
 // Transport-independent bot logic. Incoming text, supplier content and AI output are untrusted.
 export const ACTIONS=['create_request','update_request','add_note','send_supplier_request','reply_supplier','supplier_option','create_offer','mark_offer_sent','unknown'];
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -7,25 +8,38 @@ export function validateIntent(raw){if(!raw||typeof raw!=='object'||Array.isArra
 export function privateUpdate(update){const m=update?.message;const cb=update?.callback_query;if(m)return m.chat?.type==='private'&&!m.from?.is_bot&&String(m.chat.id)===String(m.from?.id);if(cb)return cb.message?.chat?.type==='private'&&String(cb.message.chat.id)===String(cb.from?.id);return false;}
 export class BotEngine{
  constructor(ports){this.p=ports;}
- async process(job){const u=job.payload;const actor=await this.p.actor(u.callback_query?.from?.id||u.message?.from?.id);if(!actor?.active){
+ async process(job){const u=job.payload;let actor=await this.p.actor(u.callback_query?.from?.id||u.message?.from?.id);if(!actor?.active){
    if(/^\/(start|help)(?:@\w+)?$/i.test(u.message?.text?.trim()||'')&&privateUpdate(u))await this.p.accessHelp(u.message.from.id);
    return;
   }
   if(u.callback_query){const data=String(u.callback_query.data||'');
    if(data==='nav:home'){await this.p.help(actor);return;}
-   if(data==='nav:new'&&actor.role!=='supplier'){await this.p.intakeMessage(actor,{text:'/new'},job.id,true);return;}
+   if(data==='nav:new'&&actor.role!=='supplier'){await this.p.startLead(actor,job.id);return;}
+   const write=data.match(/^write:(.+)$/);
+   if(write){if(UUID.test(write[1]))await this.p.openReply(actor,write[1],job.id);return;}
+   const action=data.match(/^act:(note|edit|offer|dispatch|option|sent):(.+)$/);
+   if(action){if(actor.role!=='supplier'&&UUID.test(action[2]))await this.p.openReply(actor,action[2],job.id,action[1]);return;}
    const review=data.match(/^rd(yes|send|no|edit):(.+)$/);
    if(review){if(UUID.test(review[2]))await this.p.readDecision(actor,job.id,review[2],review[1]);return;}
    const list=data.match(/^nav:(requests|created|threads):(\d{1,5})$/);
    if(list){if(list[1]==='threads'||actor.role==='supplier')await this.p.threads(actor,Number(list[2]));else await this.p.requests(actor,Number(list[2]),list[1]==='created'?'created':'updated');return;}
-   if(/^(leadpick|leadpage):/.test(data)){const [act,id,index]=data.split(':');if(UUID.test(id)&&/^\d{1,6}$/.test(index)&&actor.role!=='supplier')await this.p.intakeRoute(actor,job.id,id,act==='leadpick'?'toggle':'page',Number(index));return;}if(/^(leadok|leadno):/.test(data)){const [action,id]=data.split(':');if(UUID.test(id)&&actor.role!=='supplier')await this.p.intakeDecision(actor,job.id,id,action==='leadok');return;}if(/^(confirm|cancel):/.test(data)){const [action,id]=data.split(':');if(!UUID.test(id))return;await this.p.decide(actor,id,action==='confirm');return;}if(data.startsWith('addpic:')){const id=data.slice(7);if(UUID.test(id)&&actor.role==='supplier')await this.p.attachPhotos(actor,id);return;}if(data.startsWith('review:')){const id=data.slice(7);if(UUID.test(id)&&actor.role!=='supplier')await this.p.reviewSupplier(actor,id);return;}if(data.startsWith('request:')){const id=data.slice(8);if(!UUID.test(id))return;await this.p.selectRequest(actor,id);return;}if(data.startsWith('thread:')){const id=data.slice(7);if(!UUID.test(id))return;await this.p.selectThread(actor,id);return;}return;}
+   if(/^(leadpick|leadpage):/.test(data)){const [act,id,index]=data.split(':');if(UUID.test(id)&&/^\d{1,6}$/.test(index)&&actor.role!=='supplier')await this.p.intakeRoute(actor,job.id,id,act==='leadpick'?'toggle':'page',Number(index));return;}if(/^(leadok|leadno):/.test(data)){const [action,id]=data.split(':');if(UUID.test(id)&&actor.role!=='supplier')await this.p.intakeDecision(actor,job.id,id,action==='leadok');return;}if(/^(confirm|cancel):/.test(data)){const [action,id]=data.split(':');if(!UUID.test(id))return;await this.p.decide(actor,id,action==='confirm');return;}if(data.startsWith('addpic:')){const id=data.slice(7);if(UUID.test(id)&&actor.role==='supplier')await this.p.attachPhotos(actor,id,job.id);return;}if(data.startsWith('review:')){const id=data.slice(7);if(UUID.test(id)&&actor.role!=='supplier')await this.p.reviewSupplier(actor,id);return;}if(data.startsWith('request:')){const id=data.slice(8);if(!UUID.test(id))return;await this.p.selectRequest(actor,id);return;}if(data.startsWith('thread:')){const id=data.slice(7);if(!UUID.test(id))return;await this.p.selectThread(actor,id);return;}return;}
   let m=u.message;if(!m)return;let original=m.text||m.caption||'';if(/^\/(start|help)(?:@\w+)?$/.test(original.trim())){await this.p.help(actor);return;}
   if(/^\/requests(?:@\w+)?$/.test(original.trim())){await this.p.requests(actor);return;}
   if(/^\/threads(?:@\w+)?$/.test(original.trim())){await this.p.threads(actor);return;}
   if(m.voice&&(!m.voice.file_id||!Number.isInteger(m.voice.duration)||m.voice.duration<1||m.voice.duration>120||m.voice.file_size>8388608)){
    await this.p.notice(actor,'Пришлите голосовое до двух минут или напишите текстом.');return;
   }
-  if(actor.role==='supplier'&&!await this.p.hasThread(actor,m.reply_to_message?.message_id,m.media_group_id)){await this.p.threads(actor);return;}
+  const supplier=actor.role==='supplier';
+  const replyId=m.reply_to_message?.message_id;
+  let bound=null;
+  if(replyId || supplier && m.photo?.length && m.media_group_id){
+    bound=await this.p.resolveInput(actor,m);
+  }
+  if((replyId || supplier) && !bound){await this.p.replyHelp(actor);return;}
+  if(bound)actor={...actor,bound};
+  if(bound?.kind==='photo' && !m.photo?.length){await this.p.replyHelp(actor);return;}
+  if(!supplier&&!replyId&&/^\/new(?:@\w+)?$/i.test(original.trim())){await this.p.startLead(actor,job.id);return;}
   const hostedVoice = m.voice && this.p.transcribeVoice;
   if (hostedVoice) {
     try {
@@ -37,36 +51,28 @@ export class BotEngine{
       return;
     }
   }
-  if(actor.role!=='supplier'&&this.p.readMessage&&(m.text||m.caption||m.voice)&&await this.p.readMessage(actor,m,job.id))return;
-  if(m.voice&&!hostedVoice&&actor.role!=='supplier'){await this.p.notice(actor,'Для команды менеджера пришлите сообщение текстом.');return;}
-  if(actor.role!=='supplier'&&m.text&&this.p.intakeMessage&&await this.p.intakeMessage(actor,m,job.id))return;
-  if(actor.role==='supplier'&&this.p.readMessage&&(original.trim()||m.voice)&&await this.p.readMessage(actor,m,job.id))return;
-  if(actor.role!=='supplier'&&m.reply_to_message)await this.p.hasThread(actor,m.reply_to_message.message_id);
-  if(m.voice&&!hostedVoice){
-   if(!m.voice.file_id||!Number.isInteger(m.voice.duration)||m.voice.duration<1||m.voice.duration>120||m.voice.file_size>8388608){
-    await this.p.notice(actor,'Пришлите голосовое до 2 минут и 8 МБ или напишите ответ текстом.');return;
-   }
-   await this.p.enqueueSession(actor,job.id);return;
+  if(!supplier&&!bound){
+    if(!newLeadMessage(m)){await this.p.replyHelp(actor);return;}
+    actor={...actor,bound:{kind:'new'}};
   }
-  const text=original;
-  if(actor.role==='supplier' && (m.photo?.length||text.trim())){
-   const safe=text.trim()?await this.p.supplierText(text,actor):{text:'',removed:[]};
-   if(!safe){
-    if(m.photo?.length)await this.p.supplierReply(actor,m,{text:''},job.id);
-    await this.p.enqueueSession(actor,job.id);return;
-   }
-   await this.p.supplierReply(actor,m,safe,job.id);return;
+  const route=actor.bound;
+  if(route.kind==='photo' || route.kind==='album'){
+    if(!m.photo?.length || original.trim()){await this.p.notice(actor,'Прикрепите фотографии ответом на приглашение «Добавить фото». Для нового варианта откройте запрос.');return;}
+    await this.p.supplierReply(actor,m,{text:''},job.id);return;
   }
-  if(!text.trim()){await this.p.notice(actor,'Пришлите текст. Поставщик также может отправить фотографии автомобиля.');return;}
-  if(this.p.isTextCommandAvailable===false){
-   await this.p.help(actor);return;
+  if(['new','intake','draft','supplier','question'].includes(route.kind)){
+    if(!original.trim()&&!m.voice){await this.p.notice(actor,'Добавьте к фото описание машины и ответьте на сообщение бота.');return;}
+    if(!await this.p.readMessage(actor,m,job.id,route.kind==='new'))await this.p.replyHelp(actor);
+    return;
   }
-  if(!hostedVoice)await this.p.saveTranscript(job.id,actor,text);
-  if(actor.role==='supplier')return;
-  const intent=validateIntent(await this.p.understand(text,actor));
-  if(intent.action==='unknown'){await this.p.notice(actor,intent.question||'Уточните действие: создать заявку, обновить, написать поставщику или собрать КП.');return;}
-  if(intent.action==='create_request'&&this.p.readMessage&&await this.p.readMessage(actor,m,job.id,true))return;
-  await this.p.propose(actor,intent,text,job.id);
+  if(!original.trim() || this.p.isTextCommandAvailable===false && route.action!=='add_note'){await this.p.help(actor);return;}
+  if(!hostedVoice)await this.p.saveTranscript(job.id,actor,original);
+  const intent=route.kind==='dialog'?{action:'reply_supplier',fields:{},text:original}
+    :route.action==='add_note'?{action:'add_note',fields:{note:original},text:original}:validateIntent(await this.p.understand(original,actor));
+  if(route.action && intent.action!==route.action){await this.p.notice(actor,intent.question||'Уточните данные для выбранного действия.');return;}
+  if(intent.action==='unknown'){await this.p.notice(actor,intent.question||'Что изменить в этой заявке?');return;}
+  if(['create_request','reply_supplier'].includes(intent.action)&&route.kind!=='dialog'){await this.p.replyHelp(actor);return;}
+  await this.p.propose(actor,intent,original,job.id);
  }
 }
 export async function boundedBytes(response,max){if(!response.ok)throw Error('download_failed');if(Number(response.headers.get('content-length'))>max)throw Error('file_too_large');const reader=response.body.getReader(),chunks=[];let total=0;try{while(true){const {value,done}=await reader.read();if(done)break;total+=value.length;if(total>max)throw Error('file_too_large');chunks.push(value);}}finally{await reader.cancel().catch(()=>{});}const result=new Uint8Array(total);let at=0;for(const chunk of chunks){result.set(chunk,at);at+=chunk.length;}return result;}

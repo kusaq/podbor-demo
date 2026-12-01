@@ -153,7 +153,7 @@ begin
    end if;
    queued:=queued+1;
    insert into public.bot_messages(thread_id,actor_id,sanitized_text,redactions) values(tid,p_actor,item->>'text',coalesce(item->'redactions','[]')) returning id into mid;
-   insert into public.bot_outbox(chat_id,actor_id,thread_id,proposal_id,message_id,body) values(dest,p_actor,tid,q.id,mid,jsonb_build_object('text',item->>'text','reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Открыть диалог','callback_data','thread:'||tid::text))))));
+   insert into public.bot_outbox(chat_id,actor_id,thread_id,proposal_id,message_id,dedupe_key,body) values(dest,p_actor,tid,q.id,mid,case when q.action='reply_supplier' then 'reply:'||q.id end,jsonb_build_object('text',item->>'text','reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Открыть диалог','callback_data','thread:'||tid::text))))));
   end loop;
   out:=out||jsonb_build_object('queued',queued);
  end if;
@@ -171,8 +171,10 @@ returns table(question_id uuid,author bigint,question_text text)
 language sql stable security invoker set search_path=public,pg_temp as $$
  select b.id,b.actor_id,m.sanitized_text from bot_jobs j
  join bot_threads t on t.id=p_thread and t.supplier_id=j.actor_id
- join bot_outbox b on b.thread_id=t.id and b.chat_id=j.actor_id and b.state='sent'
-  and b.dedupe_key like 'reply:%' and b.telegram_message_id::text=j.payload#>>'{message,reply_to_message,message_id}'
+ join bot_outbox anchor on anchor.thread_id=t.id and anchor.chat_id=j.actor_id and anchor.state='sent'
+  and anchor.telegram_message_id::text=j.payload#>>'{message,reply_to_message,message_id}'
+ join bot_outbox b on b.thread_id=t.id and b.chat_id=j.actor_id and b.state='sent' and b.dedupe_key like 'reply:%'
+  and b.id::text=case when anchor.body#>>'{input_target,kind}'='question' then anchor.body#>>'{input_target,question}' else anchor.id::text end
  join bot_messages m on m.id=b.message_id and m.thread_id=t.id
  where j.id=p_job and b.created_at<=j.created_at limit 1
 $$;
@@ -182,7 +184,7 @@ returns text language sql stable security invoker set search_path=public,pg_temp
  where b.thread_id=p_thread and b.chat_id=t.supplier_id and b.dedupe_key like 'reply:%'
  and not exists(select 1 from bot_messages m join bot_jobs j on j.id=m.job_id
    where m.thread_id=t.id and m.actor_id=t.supplier_id and j.created_at>=b.created_at
-   and nullif(m.sanitized_text,'') is not null and b.telegram_message_id::text=j.payload#>>'{message,reply_to_message,message_id}')
+   and nullif(m.sanitized_text,'') is not null and exists(select 1 from bot_followup_reply(t.id,j.id) hit where hit.question_id=b.id))
  order by b.created_at desc,b.id limit 1
 $$;
 revoke all on function public.bot_followup_reply(uuid,bigint),public.bot_pending_followup(uuid) from public,anon,authenticated;

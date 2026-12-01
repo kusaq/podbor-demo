@@ -14,7 +14,8 @@ export function checkSupplierQuote(input, draft) {
   const prior = input.previous || {};
   const priorQuestion = String(input.draft_question || '');
   const askedFinal = /окончательн|итогов[а-я]* цен|цен[а-я ]+под ключ|сумм[а-я ]+под ключ/iu.test(priorQuestion);
-  const answeredFinal = askedFinal && (finalAnswer.test(lastReply) || /^да[.! ]*$/iu.test(lastReply) && !/или/iu.test(priorQuestion));
+  const needsAmount = /(?:какая|какую|назовите|укажите|напишите).{0,30}(?:цен|сумм)|цифрами/iu.test(priorQuestion);
+  const answeredFinal = askedFinal && !needsAmount && (finalAnswer.test(lastReply) || /^да[.! ]*$/iu.test(lastReply) && !/или/iu.test(priorQuestion));
   const correctedPriceLine = corrections.split('\n').reverse().find(line => /пересч[её]т|(?:цена|машина стоит)|(?:итого|под ключ)\s*[:=]/iu.test(line) && [...line.matchAll(rubleAmount)].length===1);
   const correctedRubles = correctedPriceLine && Number([...correctedPriceLine.matchAll(rubleAmount)][0][1].replace(/\D/g,''));
   const cleanQuestion = typeof draft.question === 'string' && /\p{L}/u.test(draft.question) ? draft.question.trim() : '';
@@ -62,7 +63,7 @@ export function checkSupplierQuote(input, draft) {
       priceQuestion='Проверьте цену автомобиля и валюту. Если сумма верна, напишите «Подтверждаю», иначе пришлите верную цену.';
     }
   }
-  const termQuestion = !fields.term && !unknownTerm.test(termText) ? 'Какой срок поставки? Если пока неизвестен, так и напишите.' : '';
+  const termQuestion = !input.question && !fields.term && !unknownTerm.test(termText) ? 'Какой срок поставки? Если пока неизвестен, так и напишите.' : '';
   if (priceQuestion || termQuestion || finalResolved || mixedCosts || groupedForeign || (draft.fields.term && !validTerm)) {
     const summary = priceQuestion ? 'Сумму нужно сверить с поставщиком.' : fields.quote_mode==='turnkey' ? 'Поставщик указал итоговую цену под ключ.' : 'Поставщик предложил автомобиль.';
     return {fields:fields.kind==='quote'?fields:{kind:'clarification'},summary,question:priceQuestion || termQuestion};

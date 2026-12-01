@@ -30,7 +30,7 @@ begin
  fields:='{"brand":"Volvo","model":"XC90","budget":3000000,"filters":{"year_from":2021}}';
  old:=bot_read_finish(87101,(item->>'lease')::uuid,'',fields);
  perform bot_read_decide(84531,87102,old,'edit');
- perform bot_read_start(84531,87103,null,false,false,'{}',null);
+ perform bot_read_start(84531,87103,null,false,false,jsonb_build_object('_draft',old),null);
  item:=bot_read_claim(co);assert item->>'kind'='text' and item->'previous'=fields and item->>'corrections' like '%полным приводом%';
  fields:=fields||'{"phone":"80000000001","client_name":"Иван","budget":3500000,"filters":{"year_from":2021,"drive":"Полный","color":"Серый"},"spec":"Без дизеля"}';
  rev:=bot_read_finish(87103,(item->>'lease')::uuid,'',fields);
@@ -49,7 +49,7 @@ begin
  assert (select body->>'text' from bot_outbox where chat_id=84532 and dedupe_key='reading:preview:87107') like '%Расшифровка%доставка отдельно%';
  assert not exists(select 1 from bot_messages where thread_id=th and actor_id=84532);
  perform bot_read_decide(84532,87108,old,'edit');
- perform bot_read_start(84532,87109,th,false,false,'{}',null);
+ perform bot_read_start(84532,87109,th,false,false,jsonb_build_object('_draft',old),null);
  item:=bot_read_claim(co);assert item->'previous'=fields and item->>'corrections' like '%сорок тысяч%';
  rev:=bot_read_finish(87109,(item->>'lease')::uuid,'Цена 2450000 рублей, доставка 40000 рублей.',fields||'{"logistics":40000}');
  perform bot_read_decide(84532,87110,old,'yes');

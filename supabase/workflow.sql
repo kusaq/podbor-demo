@@ -368,16 +368,20 @@ begin
  if length(p_text)>4000 or length(group_key)>100 then raise exception 'backend_bad_data'; end if;
  select * into m from bot_messages where actor_id=p_actor and (job_id=p_job or album=group_key) for update;
  if found and m.thread_id<>p_thread then raise exception 'crm_conflict'; end if;
+ -- Telegram may omit the reply header on subsequent photos in one album.
+ if m.id is null and group_key is not null and p_jpeg is not null and not (inbound?'reply_to_message') then
+  select bm.* into m from bot_messages bm join supplier_photos f on f.message_id=bm.id join bot_jobs j on j.id=f.job_id
+   where bm.thread_id=t.id and bm.actor_id=p_actor and j.actor_id=p_actor and j.payload#>>'{message,media_group_id}'=group_key
+   order by j.id limit 1 for update of bm;
+ end if;
  if m.id is null and p_jpeg is not null and coalesce(p_text,'')='' then
   if inbound?'reply_to_message' then
    select bm.* into m from bot_messages bm where bm.thread_id=t.id and bm.actor_id=p_actor and bm.id in
     (select ref.message_id from supplier_input_refs ref where inbound->'reply_to_message'->'from'->>'id'=p_actor::text and ref.actor_id=p_actor and ref.telegram_id=(inbound->'reply_to_message'->>'message_id')::bigint
-     union all select substring(b.body#>>'{reply_markup,inline_keyboard,0,0,callback_data}' from 8)::uuid from bot_outbox b
-      where b.chat_id=p_actor and b.thread_id=t.id and b.telegram_message_id=(inbound->'reply_to_message'->>'message_id')::bigint and b.body#>>'{reply_markup,inline_keyboard,0,0,callback_data}' ~ '^addpic:[0-9a-f-]{36}$')
+     union all select coalesce(b.body#>>'{input_target,photo}',substring(b.body#>>'{reply_markup,inline_keyboard,0,0,callback_data}' from 8))::uuid from bot_outbox b
+      where b.chat_id=p_actor and b.thread_id=t.id and b.state='sent' and b.telegram_message_id=(inbound->'reply_to_message'->>'message_id')::bigint
+      and (b.body#>>'{input_target,kind}'='photo' or b.body#>>'{reply_markup,inline_keyboard,0,0,callback_data}' ~ '^addpic:[0-9a-f-]{36}$'))
     limit 1 for update;
-  else
-   select bm.* into m from bot_context c join bot_messages bm on bm.id::text=c.dialogue->0->>'message_id'
-    where c.user_id=p_actor and c.thread_id=t.id and c.dialogue->0->>'role'='attach_photos' and bm.thread_id=t.id and bm.actor_id=p_actor for update of bm;
   end if;
  end if;
  if nullif(p_text,'') is not null then update bot_context set dialogue='[]' where user_id=p_actor and dialogue->0->>'role'='attach_photos'; end if;

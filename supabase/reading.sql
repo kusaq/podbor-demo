@@ -59,14 +59,16 @@ begin
  end if;
  if exists(select 1 from bot_readings where job_id=p_job) then return jsonb_build_object('handled',true); end if;
  select exists(select 1 from bot_session_companies where company_id=co) into has_reader;
- select * into prior from bot_readings where actor_id=p_actor and company_id=co and thread_id is not distinct from p_thread
- and state in ('ready','editing','waiting') and (p_thread is null or state='editing' or (state='ready' and question<>'') or (state='waiting' and root_job<>job_id))
- order by job_id desc limit 1 for update;
- if p_thread is not null and prior.job_id is not null and
-   exists(select 1 from bot_followup_reply(p_thread,p_job) new_q where new_q.question_id is distinct from (select question_id from bot_followup_reply(p_thread,prior.root_job))) then prior:=null; end if;
- if p_thread is null then select * into legacy from bot_intakes where company_id=co and user_id=p_actor for update; end if;
- if p_new and prior.state='editing' and (m?'forward_origin' or m?'forward_from' or m?'forward_date') and coalesce(m->>'text','') !~* '^/new([[:space:]]|@|$)' then p_new:=false; end if;
- if not p_new and p_thread is null and prior.job_id is null and legacy.user_id is null then return '{"handled":false}'; end if;
+ -- A correction addresses exactly one revision. A fresh input never adopts a sibling draft.
+ if p_seed?'_draft' then
+  select * into prior from bot_readings where revision=(p_seed->>'_draft')::uuid and actor_id=p_actor and company_id=co
+   and thread_id is not distinct from p_thread and state in ('ready','editing') for update;
+  if not found or p_new then return '{"handled":false}'; end if;
+ elsif p_thread is null and not p_new then
+  select * into legacy from bot_intakes where revision=(p_seed->>'_intake')::uuid and user_id=p_actor and company_id=co for update;
+  if not found then return '{"handled":false}'; end if;
+ end if;
+ p_seed:=coalesce(p_seed,'{}')-'_draft'-'_intake';
  raw:=left(regexp_replace(coalesce(case when m?'voice' then voice_text end,m->>'text',m->>'caption',''),'^/new(@[a-zA-Z0-9_]+)?([[:space:]]+|$)','','i'),4096);
  if length(trim(raw))=0 and not m?'voice' then return '{"handled":false}'; end if;
  if not has_reader and not p_inline then return jsonb_build_object('handled',false,'offline',true); end if;
@@ -197,7 +199,7 @@ begin
  if bot_read_lines(facts)<>'' then msg:=msg||E'\n\n'||bot_read_lines(facts); end if;
  if prompt<>'' then msg:=msg||E'\n\n'||prompt; end if;
  buttons:=jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Уточнить','callback_data','rdedit:'||d.revision),jsonb_build_object('text','Нет, отменить','callback_data','rdno:'||d.revision)));
- if lead or prompt='' then
+ if prompt='' then
   buttons:=jsonb_build_array(jsonb_build_array(jsonb_build_object('text',case when lead then 'Да, всё верно' when bot_read_question(d) is not null then 'Отправить ответ менеджеру' else 'Передать обновление менеджеру' end,'style','primary','callback_data',(case when lead then 'rdyes:' else 'rdsend:' end)||d.revision)))||buttons;
  end if;
  update bot_readings set state='ready',fields=facts,summary=trim(p_summary),question=prompt,
@@ -228,16 +230,16 @@ begin
   note:='Черновик сохранён у вас. Передать его менеджеру?';
   kb:=jsonb_build_object('reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text',case when bot_read_question(d) is not null then 'Отправить ответ менеджеру' else 'Передать обновление менеджеру' end,'callback_data','rdsend:'||d.revision),jsonb_build_object('text','Уточнить','callback_data','rdedit:'||d.revision)))));
  elsif p_action='edit' or (p_action in ('yes','send') and d.question<>'') then
-  if d.state='editing' then return; end if;
-  if d.thread_id is not null then
-   update bot_readings set state='ready' where actor_id=p_actor and thread_id=d.thread_id and state='editing' and job_id<>d.job_id;
-   insert into bot_context(user_id,company_id,thread_id,request_id,dialogue) select p_actor,d.company_id,t.id,t.request_id,'[]'::jsonb from bot_threads t where t.id=d.thread_id
-   on conflict(user_id) do update set company_id=excluded.company_id,thread_id=excluded.thread_id,request_id=excluded.request_id,offer_id=null,dialogue='[]';
-  end if;
   update bot_readings set state='editing' where job_id=d.job_id;
-  note:=coalesce(nullif(d.question,''),'Напишите все уточнения одним сообщением. Затем я покажу обновлённый разбор.');
+  note:=concat_ws(E'\n',nullif(d.fields->>'model',''),coalesce(nullif(d.question,''),'Что уточнить в этом черновике?'),'Ответьте на это сообщение.');
+  kb:=jsonb_build_object('input_target',jsonb_build_object('kind','draft','revision',d.revision),'reply_markup',jsonb_build_object('force_reply',true,'input_field_placeholder','Уточнение к черновику'));
  elsif ((d.thread_id is null and p_action='yes') or (d.thread_id is not null and p_action='send')) and d.state='ready' and d.question='' then
   if d.thread_id is null then
+   if exists(select 1 from bot_intakes where user_id=p_actor) then
+    insert into bot_outbox(chat_id,actor_id,scope_company_id,dedupe_key,body)
+     select p_actor,p_actor,d.company_id,'reading:click:'||p_job,jsonb_build_object('text','Сначала завершите выбор получателей для предыдущей заявки. Затем подтвердите этот черновик.', 'reply_markup',body->'reply_markup') from bot_outbox where chat_id=p_actor and dedupe_key like 'intake:%' and body#>'{reply_markup,inline_keyboard}' @> jsonb_build_array(jsonb_build_array(jsonb_build_object('callback_data','leadno:'||(select revision::text from bot_intakes where user_id=p_actor)))) order by created_at desc limit 1;
+    return;
+   end if;
    perform bot_intake(p_actor,p_job,'save',jsonb_build_object('previous',null,'fresh',true,'fields',d.fields,'ready',true,'source',d.source,
     'preview','Параметры подтверждены.'||E'\n'||bot_read_lines(d.fields)||E'\n\nПроверьте получателей и согласие клиента перед созданием заявки.'));
    update bot_readings set state='confirmed' where job_id=d.job_id;
@@ -281,9 +283,13 @@ grant execute on function public.bot_read_retry(bigint,uuid) to service_role;
 
 create or replace function public.bot_read_album(p_actor bigint,p_album text)
 returns uuid language sql stable security invoker set search_path=public,pg_temp as $$
- select d.thread_id from bot_readings d join bot_jobs j on j.id=d.root_job where d.actor_id=p_actor
- and j.payload#>>'{message,media_group_id}'=p_album and d.thread_id is not null and bot_read_allowed(d)
- order by d.job_id desc limit 1
+ select linked.thread_id from (
+   select d.thread_id from bot_readings d join bot_jobs j on j.id=d.root_job where d.actor_id=p_actor
+    and j.payload#>>'{message,media_group_id}'=p_album and d.thread_id is not null and bot_read_allowed(d)
+   union
+   select m.thread_id from supplier_photos f join bot_messages m on m.id=f.message_id join bot_jobs j on j.id=f.job_id
+    where m.actor_id=p_actor and j.actor_id=p_actor and j.payload#>>'{message,media_group_id}'=p_album
+ ) linked limit 1
 $$;
 
 create or replace function public.bot_read_hold_photo(p_actor bigint,p_thread uuid,p_job bigint,p_album text,p_jpeg text)
