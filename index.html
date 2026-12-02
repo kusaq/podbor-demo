@@ -16,11 +16,11 @@
 <script defer src="lot-review.js?v=20261125routing"></script>
 <script defer src="supabase/functions/telegram-bot/offer-layout.js?v=20261201b"></script>
 <script defer src="pdf.js?v=20261130"></script>
-<script defer src="admin-workflow.js?v=20261202costs"></script>
-<script defer src="admin-domain.js?v=20261202costs"></script>
+<script defer src="admin-workflow.js?v=20261202request"></script>
+<script defer src="admin-domain.js?v=20261202request"></script>
 <script defer src="request-progress.js?v=20261201chat"></script>
-<script defer src="mini-work.js?v=20261126"></script>
-<link rel="stylesheet" href="mini-work.css?v=20261126">
+<script defer src="mini-work.js?v=20261202request"></script>
+<link rel="stylesheet" href="mini-work.css?v=20261202request">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <style>
@@ -482,8 +482,11 @@ async function openLinkedRequest(){
     S.requestKey=key;S.showExamples=false;S.screen='request';S.stack=['list'];render();
     await A.loadRealOptions(id);
     const section=link.get('section');
-    if(section==='client'){return;}
-    S.workSection=section||(link.get('thread')?'thread':'options');await A.openWorkCrm(id);
+    if(section==='client'||(!section&&!link.has('thread')))return;
+    if(section==='offers'){await A.composeOffer(id);return;}
+    S.workSection=section||'thread';
+    const page={thread:'suppliers',dispatch:'suppliers',calls:'market',order:'order',feedback:'order',price:'saved',options:'saved',manual:'saved'}[S.workSection]||'saved';
+    await openRequestWork(id,page);
   }catch(e){say(errText(e));}
 }
 function enterOnline() {
@@ -814,12 +817,54 @@ function loadRequests() {
     entries.forEach(function (e) { if (e.request && /^local-/.test(e.request.key) && e.client && CST[e.client.status] && !S.cls[e.request.key]) { REQS.push(e.request); S.cls[e.request.key] = e.client; } });
   } catch (e) {}
 }
+
+const workTitles={suppliers:'Поставщики',market:'Площадки',stock:'МойСклад',saved:'Варианты в подборе',order:'Заказ и результат'};
+
+function requestLink(id,page,icon,title,hint){
+  return '<button class="source-row" data-a="openWorkCrm" data-v="'+esc(id)+'" data-page="'+page+'">'+ic(icon,'source-icon')+
+    '<span><b>'+esc(title)+'</b>'+(hint?'<small>'+esc(hint)+'</small>':'')+'</span>'+ic('next','i-s')+'</button>';
+}
+function requestMessage(){
+  const r=REQS.find(r=>r.key===S.requestKey);
+  return '<div class="scroll"><article class="request-original">'+esc(r?.sourceText||'Сообщение отсутствует')+'</article></div>';
+}
+function requestWishes(){
+  const r=REQS.find(r=>r.key===S.requestKey);
+  return '<div class="scroll"><article class="request-original">'+esc(r?.spec||'Пожелания не указаны')+'</article></div>';
+}
+function requestOverview(r,c){
+  const current=S.realRequestId===r.crmId,options=current?(S.realOptions||[]).filter(o=>!o.archived):[];
+  const delivery=current&&S.realDelivery;
+  const progress=delivery&&window.requestProgress(delivery,options,S.realOffers||[],c.status);
+  const ready=options.filter(o=>o.evaluation?.can_send).length;
+  const meta=[r.years&&esc(r.years)+' г.',r.mileage!==''&&r.mileage!=null?'до '+esc(Number(r.mileage).toLocaleString('ru-RU'))+' км':'',esc(r.generation||'')].filter(Boolean);
+  const contact=r.nextContactAt?new Date(r.nextContactAt).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+  const phone=String(c.phone||'').replace(/\D/g,'');
+  const labelPhone=/^[78]\d{10}$/.test(phone)?formatClientPhone(phone):c.phone;
+  const hint=current&&S.realOptionsError?'Не удалось загрузить варианты':current&&!S.realOptionsLoading?options.length+' в подборе · для КП '+ready:'Загружаем варианты…';
+  return '<div class="scroll request-overview"><section class="request-brief"><div class="request-title"><h2>'+esc(r.title)+'</h2>'+clientStatusChip(r.key,true)+'</div>'+
+    '<div class="request-contact"><b>'+esc(c.name)+'</b>'+(phone?'<a href="tel:+'+esc(/^8\d{10}$/.test(phone)?'7'+phone.slice(1):phone)+'" data-customer-call="'+esc(r.key)+'">'+ic('phone','i-s')+esc(labelPhone)+'</a>':'')+'</div>'+
+    (r.budget?'<p class="request-budget"><span>Бюджет</span> '+rub(r.budget)+'</p>':'')+
+    (meta.length?'<p>'+meta.join(' · ')+'</p>':'')+(r.spec?(r.spec.length>100||r.spec.includes('\n')?'<button class="request-wishes" data-a="go" data-v="requestWishes">Пожелания к машине '+ic('next','i-s')+'</button>':'<p class="request-spec">'+esc(r.spec)+'</p>'):'')+
+    '<div class="request-assignment"><span>Менеджер · '+esc(r.mgr||'Не назначен')+'</span>'+(contact?'<span>Контакт · '+esc(contact)+'</span>':'')+'</div></section>'+
+    '<section class="request-sources"><div class="source-heading"><h3>Источники вариантов</h3><button class="ib" data-a="loadRealOptions" data-v="'+esc(r.crmId)+'" aria-label="Обновить заявку">'+ic('undo','i-s')+'</button></div><div class="source-list">'+
+    requestLink(r.crmId,'suppliers','users','Поставщики',progress?progress.title:S.realDeliveryError?'Не удалось проверить отправку':'Проверяем отправку…')+
+    requestLink(r.crmId,'market','globe','Площадки','Авито и Авто.ру')+
+    requestLink(r.crmId,'stock','box','МойСклад','Автомобили в наличии')+'</div></section>'+
+    '<div class="request-secondary">'+requestLink(r.crmId,'saved','list','Сохранённые варианты',hint)+
+    (['think','won'].includes(c.status)?requestLink(r.crmId,'order','car',c.status==='won'?'Открыть заказ':'Реакция клиента на КП',''):'')+
+    (r.sourceText?'<button class="source-row" data-a="go" data-v="requestNote">'+ic('inbox','source-icon')+'<span>Исходное сообщение</span>'+ic('next','i-s')+'</button>':'')+'</div></div>';
+}
+function requestFooter(id){
+  return '<div class="request-footer"><button class="btn b-acc" data-a="composeOffer" data-v="'+esc(id)+'">'+ic('file','i-s')+'Составить КП</button></div>';
+}
+
 function vRequest() {
   var r = REQS.filter(function (r) { return r.key === S.requestKey; })[0];
   if (!r) return '<div class="scroll"><div class="card">Запрос не найден</div></div>';
   var c = S.cls[r.key];
+  if(r.crmId)return requestOverview(r,c);
   return '<div class="scroll"><div class="card"><h2>' + esc(r.title) + '</h2><span class="cm">' + esc(c.name) + '</span>' + clientStatusChip(r.key, true) + '<dl class="kv"><dt>Телефон</dt><dd>' + esc(c.phone || 'Не указан') + '</dd><dt>Поколение</dt><dd>' + esc(r.generation || 'Уточнить') + '</dd><dt>Годы</dt><dd>' + esc(r.years || 'Уточнить') + '</dd><dt>Пробег</dt><dd>' + esc(r.mileage || 'Уточнить') + '</dd><dt>Бюджет</dt><dd>' + (r.budget ? rub(r.budget) : 'Уточнить') + '</dd><dt>Пожелания</dt><dd>' + esc(r.spec || 'Не указаны') + '</dd><dt>Ответственный</dt><dd>' + esc(r.mgr || 'Не назначен') + '</dd>' + (r.nextContactAt ? '<dt>Следующий контакт</dt><dd>' + new Date(r.nextContactAt).toLocaleString('ru-RU') + '</dd>' : '') + '</dl></div>' +
-    (r.crmId ? realOptionsHtml(r.crmId) : '') +
     (r.sourceText ? '<details class="card"><summary>Исходное сообщение</summary><p style="white-space:pre-wrap">' + esc(r.sourceText) + '</p></details>' : '') + '</div>';
 }
 
@@ -1365,7 +1410,7 @@ function vUser() {
 function vBoot() { return '<div class="auth" style="justify-content:center"><div class="wm">подбор</div><p class="auth-s">Проверяем доступ</p></div>'; }
 
 var miniWork=null;
-var VIEWS = {work:function(){return miniWork?miniWork.html():'<div class="scroll"></div>';}, clientRecord:vClientRecord,callgroup:vCallGroup,demoCalls:vDemoCalls, desktopLogin: vDesktopLogin, offerArchive: vOfferArchive, savedOffer: vSavedOffer, request: vRequest, cabinets: vCabinets, boot: vBoot, noaccess: vNoAccess, access: vAccess, user: vUser,  login: vLogin, list: vList, lead: vLead, newreq: vNew, supcheck: vSupcheck, card: vCard, offer: vOffer, approve: vApprove, calls: vCalls, reply: vReply, client: vClient, status: vStatus, feedback: vFeedback, more: vMore, settings: vSettings, supplier: vSupplier };
+var VIEWS = {requestWishes:requestWishes,requestNote:requestMessage,composeOffer:()=>miniWork.html('compose'),work:function(){return miniWork?miniWork.html(S.workPage):'<div class="scroll"></div>';}, clientRecord:vClientRecord,callgroup:vCallGroup,demoCalls:vDemoCalls, desktopLogin: vDesktopLogin, offerArchive: vOfferArchive, savedOffer: vSavedOffer, request: vRequest, cabinets: vCabinets, boot: vBoot, noaccess: vNoAccess, access: vAccess, user: vUser,  login: vLogin, list: vList, lead: vLead, newreq: vNew, supcheck: vSupcheck, card: vCard, offer: vOffer, approve: vApprove, calls: vCalls, reply: vReply, client: vClient, status: vStatus, feedback: vFeedback, more: vMore, settings: vSettings, supplier: vSupplier };
 
 /* ---------- рендер ---------- */
 function header(screen, hasBack) {
@@ -1377,8 +1422,10 @@ function header(screen, hasBack) {
   if (screen === 'desktopLogin') m = ['Вход на компьютере', 'CRM и команда'];
   if (screen === 'offerArchive') m = ['Версии КП', 'Сохранённые предложения'];
   if (screen === 'savedOffer') m = ['Коммерческое предложение', 'Сохранённая версия'];
-  if (screen === 'work') m=['Подбор по заявке',REQS.find(r=>r.crmId===S.workId)?.title||'Подбор по заявке'];
-  if (screen === 'request') m = ['Запрос', 'Карточка клиента'];
+  if (screen === 'work') m=[workTitles[S.workPage]||'Подбор по заявке',REQS.find(r=>r.crmId===S.workId)?.title||'Подбор по заявке'];
+  if(screen==='composeOffer')m=['Составить КП',REQS.find(r=>r.crmId===S.workId)?.title||''];
+  if(screen==='requestNote'||screen==='requestWishes')m=[screen==='requestNote'?'Исходное сообщение':'Пожелания к машине',REQS.find(r=>r.key===S.requestKey)?.title||''];
+  if(screen==='request')m=['Заявка',''];
   if (screen === 'cabinets') m = ['Кабинеты', ''];
   if (screen === 'supplier' && online() && S.me?.role === 'supplier') m = ['Кабинет поставщика', S.me.name];
   if (screen === 'list') m = ['Запросы', 'Кабинет '+(owner?'владельца':'менеджера')];
@@ -1411,6 +1458,8 @@ function render() {
   app.querySelectorAll('.scroll').forEach(function (el) { keep[el.dataset.scrollKey || el.dataset.k || S.lastScreen] = el.scrollTop; });
   var wide = isWide() && S.screen !== 'login' && S.screen !== 'noaccess' && S.screen !== 'boot' && S.screen !== 'supplier' && S.role !== 'admin';
   app.classList.toggle('wide', wide);
+  var reqId=S.screen==='request'?REQS.find(r=>r.key===S.requestKey)?.crmId:S.screen==='work'&&S.workPage?S.workId:null;
+  var footer=reqId?requestFooter(reqId):'';
   var h = '';
   if (S.screen === 'login' || S.screen === 'noaccess' || S.screen === 'boot') h = VIEWS[S.screen]();
   else if (S.screen === 'supplier') h = header('supplier', S.stack.length>0) + vSupplier();
@@ -1421,16 +1470,16 @@ function render() {
       var back = S.stack.length > 0 && !(S.stack.length === 1 && S.stack[0] === 'list');
       h += header(S.screen, back) + VIEWS[S.screen]().replace('class="scroll"', 'class="scroll" data-k="R' + S.screen + '"') + (S.screen === 'card' ? '<div class="dock-wrap">' + dockCard() + '</div>' : '');
     }
-    h += '</div>';
+    h += footer+'</div>';
   } else {
-    h = header(S.screen, S.stack.length > 0) + VIEWS[S.screen]();
+    h = header(S.screen, S.stack.length > 0) + VIEWS[S.screen]()+footer;
     if (S.screen === 'card') h += dockCard();
     else if (!S.stack.length) h += tabsBar();
   }
   if (S.toast) h += '<div class="toast" role="status" aria-live="polite">' + ic('check', 'i-s') + '<span>' + esc(S.toast) + '</span></div>';
   app.innerHTML = (S.screen === 'login' || S.screen === 'noaccess' || S.screen === 'boot' ? '' : syncIndicator()) + h;
   app.querySelectorAll('.scroll').forEach(function (el) {
-    var identity=S.screen==='clientRecord'?S.clientKey:S.screen==='request'?S.requestKey:S.screen==='work'?S.workId:S.screen==='status'?S.stKey:S.screen==='callgroup'?S.callGroup:S.screen==='offer'?S.sel:'';
+    var identity=S.screen==='clientRecord'?S.clientKey:['request','requestNote','requestWishes'].includes(S.screen)?S.requestKey:S.screen==='composeOffer'?S.workId:S.screen==='work'?S.workId+'/'+(S.workPage||'all'):S.screen==='status'?S.stKey:S.screen==='callgroup'?S.callGroup:S.screen==='offer'?S.sel:'';
     var k=el.dataset.k==='list'?'list':(el.dataset.k||S.screen)+':'+(identity||'');el.dataset.scrollKey=k;
     el.scrollTop=keep[k]||0;
   });
@@ -1503,11 +1552,11 @@ var A = {
   openClient: function(key){S.clientKey=key;S.clientDetail=null;S.clientDetailKey='';go('clientRecord');return loadClientRecord(key)},
   reloadClient: function(){return loadClientRecord(S.clientKey)},
   contactResult: function(result){S.contactResult=result;render()},
-  back: function(){if(S.screen==='work'){if(!miniWork?.leave())return;back();if(S.screen==='request')A.loadRealOptions(S.workId);return;}if(S.crmStatusBusy)return;if(S.contactMode&&S.screen==='status'){if(!window.confirm('Закрыть без сохранения результата звонка?'))return;S.contactMode=false}back()},
-  tab: function (v) { if(S.screen==='work'&&!miniWork?.leave())return;tab(v); if(v==='settings'&&online()&&!S.showExamples)return loadCompanySettings(); },
+  back: function(){if(S.screen==='composeOffer'&&S.stack.at(-1)==='work'){if(miniWork.isBusy())return;back();return;}if(S.screen==='work'||S.screen==='composeOffer'){if(!miniWork?.leave())return;back();if(S.screen==='request')A.loadRealOptions(S.workId);return;}if(S.crmStatusBusy)return;if(S.contactMode&&S.screen==='status'){if(!window.confirm('Закрыть без сохранения результата звонка?'))return;S.contactMode=false}back()},
+  tab: function (v) { if(['work','composeOffer'].includes(S.screen)&&!miniWork?.leave())return;tab(v); if(v==='settings'&&online()&&!S.showExamples)return loadCompanySettings(); },
   companySettingsRefresh: loadCompanySettings,
   go: function (v) { go(v); },
-  cabinets: function () { if(S.screen==='work'&&!miniWork?.leave())return;if (isAdmin()){S.role='admin';tab('cabinets');} },
+  cabinets: function () { if(['work','composeOffer'].includes(S.screen)&&!miniWork?.leave())return;if (isAdmin()){S.role='admin';tab('cabinets');} },
   examples: function (v) { S.showExamples = v === 'demo'; S.listFilter = 'all'; S.clFilter = 'all'; S.searchQuery = ''; render(); },
   viewCabinet: function (v) {
     if (!isAdmin() || !ROLES[v]) return;
@@ -1580,7 +1629,7 @@ var A = {
   },
   anketa: function () { set({ anketa: !S.anketa }); },
   leadConsent: function () { set({ fConsent: !S.fConsent }); },
-  openRequest: function (v) { go('request', { requestKey: v }); },
+  openRequest: function (v) { if(isWide())set({screen:'request',requestKey:v,stack:['list']});else go('request',{requestKey:v}); },
   leadCreate: function () {
     var phone = String(S.fPhone || '').replace(/\D/g, '');
     if (phone.length === 11 && phone[0] === '8') phone = '7' + phone.slice(1);
@@ -1762,7 +1811,7 @@ app.addEventListener('click', function (e) {
   if (fn) fn(el.dataset.v, el);
 });
 app.addEventListener('submit',async function(event){
- const form=event.target;if(!form.matches('form[data-lot-call]'))return;event.preventDefault();
+ const form=event.target;if(S.screen!=='callgroup'||!form.matches('form[data-lot-call]'))return;event.preventDefault();
  const r=REQS.find(x=>x.key===S.callGroup);if(!r?.crmId||S.callSaving)return;
  const button=form.querySelector('button[type="submit"]');S.callSaving=true;button.disabled=true;
  try{if(await window.PodborLots.saveCall(form,S.callListings,r.crmId,call)){await loadCallGroup();say('Звонок сохранён');}}catch(e){say(errText(e));}finally{S.callSaving=false;button.disabled=false;}
@@ -1884,40 +1933,39 @@ function uploadLetterhead(file) {
   reader.readAsDataURL(file);
 }
 
-function realOptionsHtml(requestId) {
-  var current = S.realRequestId === requestId; var options = current ? (S.realOptions || []).filter(function (o) { return !o.archived; }) : [];
-  var delivery=current&&S.realDelivery, key=crmKey(requestId), progress=delivery&&window.requestProgress(delivery,options,S.realOffers||[],S.cls[key]?.status);
-  var nextAction='<button class="btn b-acc" data-a="openWorkCrm" data-v="'+esc(requestId)+'">'+esc(progress?.action||'Открыть подбор')+'</button>';
-  var routeStep=progress&&!options.length&&!(S.realOffers||[]).length;
-  var routing='<div class="card"><b>Запрос поставщикам</b>'+(progress?'<div class="route-stage">'+esc(progress.title)+'</div>'+progress.rows.map(t=>'<div class="route-row"><span>'+esc(t.name)+'</span><small>'+esc(t.label)+'</small></div>').join('')+(!progress.rows.length&&!delivery.eligible?'<span class="cm">Нет подходящих поставщиков. Сообщите администратору марку и модель или добавьте найденную машину вручную.</span>':''):'<span class="cm">'+(S.realDeliveryError?'Не удалось проверить отправку. Обновите карточку.':'Проверяем отправку…')+'</span>')+(routeStep?nextAction:'')+'</div>';
-  return routing+'<div class="card"><div class="row sb"><b>Варианты для клиента</b><button class="btn b-sm" data-a="loadRealOptions" data-v="' + esc(requestId) + '">Обновить</button></div>' + (options.length ? options.map(function (o) {
-    return '<div style="padding:12px 0;border-top:1px solid var(--border)"><b>' + esc(o.title) + '</b><div class="cm">Себестоимость ' + rub(o.total_cost) + '</div><div>Клиенту ' + rub(o.client_price) + '</div><span class="cm">' + (o.evaluation && o.evaluation.can_send ? 'Можно включать в КП' : 'Требуется согласование') + '</span></div>';
-  }).join('') : '<span class="cm">'+(S.realOptionsLoading?'Загружаем варианты…':current&&S.realOptionsError?'Не удалось загрузить варианты. Нажмите «Обновить».':current?'Сохранённых машин пока нет. Когда поставщик ответит, проверьте его предложение и сохраните вариант.':'Обновите список вариантов.')+'</span>') + (routeStep?'':nextAction)+'</div>';
-}
-A.openWorkCrm = async function(requestId) {
+A.composeOffer=function(id){return openRequestWork(id,'compose');};
+A.openWorkCrm=function(id,button){return openRequestWork(id,button?.dataset.page||'order');};
+async function openRequestWork(requestId,page){
   if(!online()||!requestId||S.me?.role==='supplier')return;
+  if(page==='compose'&&S.screen==='work'){
+    if(!miniWork.canCompose())return;
+    go('composeOffer');return;
+  }
   if(!miniWork)miniWork=window.createMiniWork({root:app,api:call,esc,render,flash:say,errorText:errText,
     actor:()=>({...S.me,role:S.role}),merge:mergeCrmRequest,sent:()=>{tab('list');say('КП отмечено отправленным');loadCrmRequests().then(render);}
   });
+  const screen=page==='compose'?'composeOffer':'work';
   S.workId=requestId;
-  if(S.screen!=='work')go('work');
-  var d=S.realRequestId===requestId&&S.realDelivery;
-  var related=new URLSearchParams(location.search);
-  var preferred=related.get('request')===requestId&&related.get('thread')||d?.threads?.find(t=>t.replied)?.id;
-  await miniWork.open(requestId,preferred);
-  var section=S.workSection||(d&&window.requestProgress(d,S.realOptions?.filter(o=>!o.archived)||[],S.realOffers||[],S.cls[crmKey(requestId)]?.status).section);
-  S.workSection='';if(S.screen==='work'&&S.workId===requestId)miniWork.focusSection(section);
-};
-A.retryWork=function(){return A.openWorkCrm(S.workId);};
+  if(screen==='work')S.workPage=page;
+  const d=S.realRequestId===requestId&&S.realDelivery;
+  const related=new URLSearchParams(location.search);
+  const preferred=related.get('request')===requestId&&related.get('thread')||d?.threads?.find(t=>t.replied)?.id;
+  const section=S.workSection;
+  S.workSection='';
+  await miniWork.open(requestId,preferred,()=>S.screen===screen?render():go(screen));
+  if(section&&S.screen==='work'&&S.workId===requestId)miniWork.focusSection(section);
+}
+A.retryWork=function(){return openRequestWork(S.workId,S.screen==='composeOffer'?'compose':S.workPage);};
 A.loadRealOptions = function (requestId) {
   if (!online()) return;
   var ticket = S.realOptionsTicket = (S.realOptionsTicket || 0) + 1; if(S.realRequestId !== requestId) S.realOptions = [];
   if(S.realRequestId!==requestId){S.realDelivery=null;S.realOffers=[];}S.realDeliveryError=false;
   S.realRequestId = requestId; S.realOptionsLoading = true; S.realOptionsError = false; render();
-  var states=call('workflow.delivery',{request_id:requestId}).then(function(j){if(ticket===S.realOptionsTicket){S.realDelivery=j;S.realDeliveryError=false;}}).catch(function(){if(ticket===S.realOptionsTicket){S.realDelivery=null;S.realDeliveryError=true;}});return Promise.all([states,call('backend.request.get', { request_id: requestId }).then(function (j) { if (S.screen !== 'request' || ticket !== S.realOptionsTicket) return; var r = REQS.filter(function (r) { return r.key === S.requestKey; })[0]; if (!r || r.crmId !== requestId) return; S.realRequestId = requestId; S.realOptions = j.options || []; S.realOffers=j.offers||[]; }).catch(function (e) { if(S.realRequestId === requestId && ticket === S.realOptionsTicket){S.realOptionsError = true; say(errText(e));} })]).then(function () { if(S.realRequestId === requestId && ticket === S.realOptionsTicket){S.realOptionsLoading = false; render();} });
+  var states=call('workflow.delivery',{request_id:requestId}).then(function(j){if(ticket===S.realOptionsTicket){S.realDelivery=j;S.realDeliveryError=false;}}).catch(function(){if(ticket===S.realOptionsTicket){S.realDelivery=null;S.realDeliveryError=true;}});return Promise.all([states,call('backend.request.get', { request_id: requestId }).then(function (j) { if (ticket !== S.realOptionsTicket) return; var r = REQS.filter(function (r) { return r.key === S.requestKey; })[0]; if (!r || r.crmId !== requestId) return; S.realRequestId = requestId; S.realOptions = j.options || []; S.realOffers=j.offers||[]; }).catch(function (e) { if(S.realRequestId === requestId && ticket === S.realOptionsTicket){S.realOptionsError = true; say(errText(e));} })]).then(function () { if(S.realRequestId === requestId && ticket === S.realOptionsTicket){S.realOptionsLoading = false; if(S.screen==='request')render();} });
 };
 var openCrmRequest = A.openRequest;
 A.openRequest = function (key) {
+  if(['work','composeOffer'].includes(S.screen)&&!miniWork?.leave())return;
   const match=managerListActive() && S.managerMatches?.rows.find(row=>crmKey(row.id)===key);
   if(match && !REQS.some(r=>r.key===key)){mergeCrmRequest(match);REQS.find(r=>r.key===key).searchOnly=true;}
   openCrmRequest(key); var r = REQS.filter(function (r) { return r.key === key; })[0]; if (r && r.crmId && online()) return A.loadRealOptions(r.crmId); };

@@ -11,14 +11,14 @@ window.createMiniWork=function(ctx){
   await Promise.all([flow.load(id,preferredThread),domain.load(id)]);
  };
  const flow=window.PodborWorkflow({...ctx,request:()=>record,domain:()=>domain,isBusy:()=>false,formatError:ctx.errorText,refreshCard:refresh});
- const domain=window.PodborDomain.create({...ctx,flowHtml:flow.inboxHtml,extended:flow.extended,savePhotos:flow.savePhotos,photoPicker:flow.photoPicker,
+ const domain=window.PodborDomain.create({...ctx,flowHtml:flow.inboxHtml,optionChannel:flow.optionChannel,extended:flow.extended,savePhotos:flow.savePhotos,photoPicker:flow.photoPicker,
   existingPhotos:flow.existingPhotos,isBusy:flow.busy,beforeMutation:()=>true,refreshRequest:refresh,afterSent:async()=>{
    await refresh();ctx.sent();
   }});
  return {
-  async open(id,preferredThread){
+  async open(id,preferredThread,onStart=ctx.render){
    const version=++ticket;
-   flow.reset();domain.reset();record={id};loading=true;error='';ctx.render();
+   flow.reset();domain.reset();record={id};loading=true;error='';onStart();
    try{await refresh(preferredThread);}catch(e){if(version===ticket)error=ctx.errorText(e);}
    finally{if(version===ticket){loading=false;ctx.render();}}
   },
@@ -30,15 +30,21 @@ window.createMiniWork=function(ctx){
    const el=find[section]&&ctx.root.querySelector(find[section]);
    if(el){const details=el.closest('details');if(details)details.open=true;el.scrollIntoView({block:'start'});}
   },
+  canCompose(){
+   if(flow.busy()||domain.isBusy()){ctx.flash('Дождитесь сохранения');return false;}
+   if(flow.dirty()||domain.hasDirty()||domain.getDraft()){ctx.flash('Сохраните изменения или закройте форму');return false;}
+   return true;
+  },
+  isBusy:()=>flow.busy()||domain.isBusy(),
   leave(){
    if(flow.busy()||domain.isBusy()){ctx.flash('Дождитесь сохранения');return false;}
    if((flow.dirty()||domain.hasDirty())&&!window.confirm('Выйти из подбора без сохранения изменений?'))return false;
    ++ticket;record=null;flow.reset();domain.reset();return true;
   },
-  html(){
+  html(view){
    if(loading||!record)return '<div class="scroll"><p class="card" role="status">Загружаем подбор…</p></div>';
    if(error)return '<div class="scroll"><p class="card" role="alert">'+ctx.esc(error)+'</p><button class="btn" data-a="retryWork">Повторить загрузку</button></div>';
-   return '<div class="scroll mini-work">'+domain.requestHtml()+'</div>';
+   return '<div class="scroll mini-work">'+domain.requestHtml(view,record)+'</div>';
   }
  };
 };

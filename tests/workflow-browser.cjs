@@ -168,8 +168,8 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  const entry=new URL(opened.reply_markup.inline_keyboard[0][0].web_app.url);assert.equal(entry.searchParams.get('request'),rid);
  if(process.env.CATALOG_BEFORE){const before=await pageAt(path.resolve(process.env.CATALOG_BEFORE),admin,phone);await before.goto(home);await before.locator('[data-a="viewCabinet"][data-v="manager"]').click();await before.locator('[data-a="openRequest"]').first().click();await before.locator('[data-a="openWorkCrm"]').scrollIntoViewIfNeeded();await shot(before,'request-before.png');await before.close();}
  const asManager=await pageAt(root,admin,phone);await asManager.goto(home);await asManager.locator('[data-a="viewCabinet"][data-v="admin"]').click();await asManager.getByRole('heading',{name:'Доступы'}).waitFor();await asManager.locator('[data-a="cabinets"],[data-a="tab"][data-v="cabinets"]').first().click();await asManager.locator('[data-a="viewCabinet"][data-v="manager"]').click();await asManager.locator('[data-a="openRequest"]').first().click();
- await asManager.locator('.request-status').click();await asManager.locator('[data-a="back"]').first().click();await asManager.getByText('Отправлено поставщику',{exact:true}).waitFor();await asManager.locator('[data-a="openWorkCrm"]').scrollIntoViewIfNeeded();await shot(asManager,'request-sent.png');await asManager.locator('[data-a="openWorkCrm"]').click();await asManager.locator('.mini-work .wf-inbox').waitFor();assert.equal(new URL(asManager.url()).pathname,'/');await asManager.close();
- await managerPhone.goto(home+entry.search);await managerPhone.locator('.mini-work').waitFor();assert.equal(new URL(managerPhone.url()).pathname,'/');
+ await asManager.locator('.request-status').click();await asManager.locator('[data-a="back"]').first().click();await asManager.getByText('Отправлено поставщику',{exact:true}).waitFor();await asManager.locator('[data-page="suppliers"]').scrollIntoViewIfNeeded();await shot(asManager,'request-sent.png');await asManager.locator('[data-page="suppliers"]').click();await asManager.locator('.mini-work .wf-inbox').waitFor();assert.equal(new URL(asManager.url()).pathname,'/');await asManager.close();
+ await managerPhone.goto(home+entry.search);if(!entry.searchParams.has('section')&&!entry.searchParams.has('thread'))await managerPhone.locator('[data-page="suppliers"]').click();await managerPhone.locator('.mini-work').waitFor();assert.equal(new URL(managerPhone.url()).pathname,'/');
  await managerPhone.getByRole('button',{name:'Обновить ответы'}).waitFor();await shot(managerPhone,'manager-sourcing-mobile.png');
  const managerDesk=await pageAt(root,manager);await managerDesk.goto(home+'admin.html?request='+rid);await managerDesk.getByRole('button',{name:'Обновить ответы'}).waitFor();
  await managerDesk.locator('[data-action="requestTab"][data-id="client"]').click();await managerDesk.locator('.delivery-overview').getByText('Отправлено поставщику',{exact:true}).waitFor();await managerDesk.locator('[data-action="requestTab"][data-id="options"]').click();
@@ -191,7 +191,7 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  await bot.send(supplier,{reply_to_message:{message_id:original.message_id},caption:'Год: 2022\nПробег: 38000 км\nЦена: 1800000 JPY\nПоколение: XV70\nДоставка: 50тыс\nТаможня: 80000 RUB\nУтильсбор: 0 RUB\nКуда: Казань\nСрок: 45 дней',photo:[{width:320,height:160,file_size:Buffer.from(jpeg,'base64').length,file_id:'car'}]});
  assert.equal(dbRead("select to_jsonb(count(*)) from bot_messages where thread_id=:'tid' and actor_id=:'supplier'",{tid,supplier}),0);
  await bot.click(supplier,keys(last(supplier)).find(b=>b.text==='Передать обновление менеджеру').callback_data);
- await managerPhone.locator('[data-a="back"]').first().click();await managerPhone.getByText('Ответили 1 из 1',{exact:true}).waitFor();await managerPhone.getByRole('button',{name:'Посмотреть ответы'}).click();await managerPhone.locator('.wf-inbox [data-flow="use"]').waitFor();await shot(managerPhone,'request-reply.png');
+ await managerPhone.locator('[data-a="back"]').first().click();await managerPhone.getByText('Ответили 1 из 1',{exact:true}).waitFor();await managerPhone.locator('[data-page="suppliers"]').click();await managerPhone.locator('.wf-inbox [data-flow="use"]').waitFor();await shot(managerPhone,'request-reply.png');
  const ack=bot.messages.find(m=>String(m.chat_id)===String(supplier)&&m.text.includes('Обновление передано менеджеру'));assert(ack);
  assert.deepEqual(keys(ack).map(b=>b.text),['Вернуться в меню']);assert.match(ack.text,/фото.*ответом/);await bot.click(supplier,'nav:home');
  await bot.send(supplier,{reply_to_message:{message_id:ack.message_id},media_group_id:'added-photos',photo:[{width:320,height:160,file_size:Buffer.from(jpeg,'base64').length,file_id:'car'}]});
@@ -247,6 +247,8 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  const received=managerDesk.locator('.wf-message').filter({hasText:'Около трёх недель.'});
  await received.getByText('Поставщик · голосовое',{exact:false}).waitFor();
  assert.equal(await received.getByRole('button',{name:'Проверить и рассчитать'}).count(),0);
+ await managerPhone.getByRole('button',{name:'Составить КП',exact:true}).click();
+ await managerPhone.getByText(/Пока нет готовых вариантов/).waitFor();await managerPhone.getByRole('button',{name:'Назад',exact:true}).click();
  await managerPhone.getByRole('button',{name:'Проверить и рассчитать'}).click();
  assert.equal(await managerPhone.locator('#domain-logistics').inputValue(),'50000');assert.equal(await managerPhone.locator('#domain-currency').inputValue(),'JPY');
  await managerPhone.getByRole('checkbox',{name:'Включить в КП'}).first().check();await managerPhone.locator('[data-upload-photos]').setInputFiles([{name:'Фото салона.jpg',mimeType:'image/jpeg',buffer:Buffer.from(jpeg,'base64')}]);
@@ -289,9 +291,23 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  await managerDesk.getByText('Фильтры сохранены',{exact:true}).waitFor();await managerDesk.locator('#lot-comparison summary').click();
  assert.equal(await managerDesk.locator('.lot-compare:visible').count(),1);await managerDesk.locator('[data-show-outside]').check();await managerDesk.getByText('Другое поколение',{exact:true}).waitFor();await shot(managerDesk,'compare.png');
  assert.equal(dbRead("select to_jsonb(total_cost) from request_options where request_id=:'rid' and input->>'purchase'='2400000';",{rid}),2400000);
- await managerPhone.goto(home+'?request='+rid);await managerPhone.locator('[data-domain-select]').nth(1).waitFor();
+ await managerPhone.goto(home+'?request='+rid);
+ await managerPhone.getByText('Ответили 1 из 1',{exact:true}).waitFor();
+ sql("update search_sources set state='ready',results=:'results'::jsonb where request_id=:'rid' and source='stock'",{rid,results:JSON.stringify([{title:'Camry со склада',purchase:2200000,currency:'RUB'}])},true);
+ for(const channel of ['stock','market']){
+  await managerPhone.locator('[data-page="'+channel+'"]').click();
+  await managerPhone.locator('.mini-work [data-flow="retry"]').waitFor();
+  assert.equal(await managerPhone.locator('.wf-inbox').count(),0);
+  assert.equal(await managerPhone.locator('#wf-listing').count(),channel==='market'?1:0);
+  const sourceButton=managerPhone.locator('[data-flow="source"][data-value="'+(channel==='stock'?'stock:0':'manual:0')+'"]');
+  await sourceButton.click();await managerPhone.locator('#domainOptionForm').waitFor();
+  assert.equal(await managerPhone.locator('#domain-purchase').inputValue(),channel==='stock'?'2200000':'2400000');
+  await managerPhone.locator('[data-domain="cancel"]').click();
+  await managerPhone.getByRole('button',{name:'Назад',exact:true}).click();
+ }
+ await managerPhone.getByRole('button',{name:'Составить КП',exact:true}).click();await managerPhone.locator('[data-domain-select]').nth(1).waitFor();
  for(const box of await managerPhone.locator('[data-domain-select]').all())await box.check();
- await managerPhone.locator('[data-domain="offer"]').click();
+ await shot(managerPhone,'compose-options.png');await managerPhone.locator('[data-domain="offer"]').click();
  await managerPhone.locator('[data-domain="download"]').waitFor();const promise=managerPhone.waitForEvent('download');await managerPhone.locator('[data-domain="download"]').click();const pdf=await promise;
  if(artifacts){await pdf.saveAs(path.join(artifacts,'offer.pdf'));const pdfText=execFileSync('pdftotext',['-layout',path.join(artifacts,'offer.pdf'),'-'],{encoding:'utf8'});assert.match(pdfText,/Стоимость доставки согласована до Казани/);assert(pdfText.split('\f').some(page=>page.includes('ВАРИАНТ 2 ИЗ 2')&&page.includes('Camry в Москве')&&/2\s900\s000 ₽/.test(page)));const imgs=execFileSync('pdfimages',['-list',path.join(artifacts,'offer.pdf')],{encoding:'utf8'});assert.match(imgs,/image\s+320\s+160/);assert.equal(await managerPhone.evaluate(()=>document.querySelectorAll('[data-domain-select]').length),2);
  assert.equal(dbRead("select to_jsonb(cardinality(photo_ids)) from request_options where id=:'id';",{id:supplierOption}),2);}
@@ -304,6 +320,18 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  const choice=dbRead("select data->'choice' from crm_activity where request_id=:'rid' and kind='car.chosen';",{rid});
  await managerDesk.getByRole('heading',{name:'Карточка заказа'}).waitFor();await managerDesk.locator('.order-card').scrollIntoViewIfNeeded();await shot(managerDesk,'order.png');
  const order=dbRead("select snapshot from crm_orders where request_id=:'rid';",{rid});await bot.drain();assert.equal(bot.messages.filter(m=>String(m.chat_id)===String(actor)&&m.text.startsWith('Клиент выбрал автомобиль')).length,1);assert.equal(order.choice.option,supplierOption);assert.equal(order.cost,1231600);assert.equal(order.car.price,1600000);
+ const closedCard=await pageAt(root,manager,{width:360,height:640});await closedCard.goto(home+'?request='+rid);
+ await closedCard.getByRole('button',{name:'Составить КП',exact:true}).waitFor();
+ const originalLink=closedCard.getByRole('button',{name:'Исходное сообщение',exact:true});
+ await originalLink.scrollIntoViewIfNeeded();const top=await closedCard.locator('.request-overview').evaluate(el=>el.scrollTop);
+ await originalLink.click();await closedCard.locator('.request-original').waitFor();await closedCard.getByRole('button',{name:'Назад',exact:true}).click();
+ assert.equal(await closedCard.locator('.request-overview').evaluate(el=>el.scrollTop),top);
+ const primary=await closedCard.getByRole('button',{name:'Составить КП',exact:true}).boundingBox();assert(primary.y>=0&&primary.y+primary.height<=640);
+ await closedCard.locator('.request-overview').evaluate(el=>el.scrollTop=0);await shot(closedCard,'request-overview.png');
+ await closedCard.getByRole('button',{name:'Составить КП',exact:true}).click();await closedCard.locator('[data-domain-select]').first().check();
+ await closedCard.getByRole('button',{name:'Создать КП · 1',exact:true}).click();await closedCard.getByText('КП 2',{exact:true}).waitFor();
+ assert.equal(await closedCard.locator('[data-domain="sent"]').count(),0);
+ assert.deepEqual(dbRead("select snapshot from crm_orders where request_id=:'rid';",{rid}),order);await closedCard.close();
  assert.equal(choice.option,supplierOption);assert.equal(choice.price,1600000);
  const submitted=dbRead("select data from crm_activity where request_id=:'rid' and kind='contact' order by id desc limit 1;",{rid});
  const same={request_id:rid,offer:choice.offer,option:choice.option,token:submitted.token,version:1,note:submitted.note};
@@ -319,7 +347,7 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  await managerPhone.locator('#fn').fill('Из мини-приложения');await managerPhone.locator('#fp').fill('89991110002');
  await managerPhone.locator('#fm').fill('прототип');await managerPhone.getByRole('option',{name:'Volvo Тестовый прототип Швеция'}).waitFor();await managerPhone.locator('#fm').fill('киа рио');await managerPhone.getByRole('option',{name:'Kia Rio Республика Корея',exact:true}).waitFor();await shot(managerPhone,'catalog-request.png');await managerPhone.locator('#fm').press('ArrowDown');await managerPhone.locator('#fm').press('Enter');assert.equal(await managerPhone.locator('#fm').inputValue(),'Kia Rio');await managerPhone.locator('#fb').fill('1400000');
  await managerPhone.locator('[data-a="leadConsent"]').click();await managerPhone.getByRole('button',{name:'Выбрать поставщиков',exact:true}).click();
- await managerPhone.getByRole('button',{name:'Создать заявку без рассылки'}).click();await managerPhone.getByRole('heading',{name:'Kia Rio'}).waitFor();await managerPhone.getByText('Запрос не отправлен',{exact:true}).waitFor();await managerPhone.locator('[data-a="openWorkCrm"]').scrollIntoViewIfNeeded();await managerPhone.locator('.toast').waitFor({state:'hidden',timeout:6500});await shot(managerPhone,'request-no-recipients.png');await managerPhone.getByRole('button',{name:'Добавить вариант вручную'}).click();await managerPhone.locator('#domainOptionForm').waitFor();
+ await managerPhone.getByRole('button',{name:'Создать заявку без рассылки'}).click();await managerPhone.getByRole('heading',{name:'Kia Rio'}).waitFor();await managerPhone.getByText('Запрос не отправлен',{exact:true}).waitFor();await managerPhone.locator('[data-page="saved"]').scrollIntoViewIfNeeded();await managerPhone.locator('.toast').waitFor({state:'hidden',timeout:6500});await shot(managerPhone,'request-no-recipients.png');await managerPhone.locator('[data-page="saved"]').click();await managerPhone.getByRole('button',{name:'Добавить вариант вручную'}).click();await managerPhone.locator('#domainOptionForm').waitFor();
  await page.goto(home+'admin.html');await page.locator('[data-action="newRequest"]').first().click();
  await page.locator('#d-client_name').fill('Из кабинета');await page.locator('#d-phone').fill('79991110003');await page.locator('[data-vehicle-field="d-model"]').click();const chooser=page.locator('.vehicle-dialog');await chooser.locator('select[name=country]').selectOption('Республика Корея');await chooser.locator('select[name=make]').selectOption('Kia');await chooser.getByRole('button',{name:'Kia Soul Республика Корея',exact:true}).click();
  await page.locator('#d-budget').fill('1700000');await page.locator('#d-assigned_to').selectOption(String(manager));

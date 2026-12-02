@@ -208,7 +208,7 @@ begin
   return jsonb_build_object('option',to_jsonb(o),'evaluation',public.option_evaluation(o,s));
  end if;
  if p_action='offer.create' then
-  if r.status not in ('search','think') then raise exception 'backend_closed'; end if;
+  -- A new document version does not reopen a completed request or change its order.
   if jsonb_typeof(p->'option_ids')<>'array' or jsonb_array_length(p->'option_ids') not between 1 and 30 then raise exception 'backend_bad_data'; end if;
   select array_agg(value::uuid) into ids from jsonb_array_elements_text(p->'option_ids');
   if cardinality(ids)<>(select count(distinct v) from unnest(ids) v) then raise exception 'backend_bad_data'; end if;

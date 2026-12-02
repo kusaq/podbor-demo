@@ -86,7 +86,7 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
     const progress=window.requestProgress({threads,eligible:inbox.eligible},[],[],request()?.status);
     return '<section class="domain-box delivery-overview"><h3>Запрос поставщикам</h3><b>'+esc(progress.title)+'</b>'+progress.rows.map(row=>'<div class="route-row"><span>'+esc(row.name)+'</span><small>'+esc(row.label)+'</small></div>').join('')+(!threads.length&&!inbox.eligible?'<p>Нет подходящих поставщиков. Сообщите администратору марку и модель.</p>':'')+'</section>';
   }
-  function inboxHtml(){
+  function inboxHtml(view){
     const alert=error?'<p role="alert" class="error">'+esc(error)+'</p>':'';
     if(!inbox)return alert+action('refresh','Загрузить ответы');
     const spec=inbox.spec||{},threads=inbox.threads||[],t=threads.find(t=>t.id===thread);
@@ -95,7 +95,7 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
     const search='<details class="domain-box"><summary>Параметры запроса поставщикам</summary><form id="wf-dispatch"><div class="fields">'+
       input('brand','Марка',v.brand??spec.brand??'')+input('color','Цвет',v.color??spec.color)+input('trim','Комплектация',v.trim??spec.trim)+'</div><p class="footnote">Запрос получат только новые подходящие поставщики. Уже открытые диалоги сохранятся.</p><button class="btn small">Выбрать получателей</button></form></details>';
     const channels=[...(inbox.sources||[])];if(inbox.listings?.length)channels.push({source:'manual',state:'ready',results:inbox.listings});
-    const sources=channels.map(s=>'<div class="domain-box"><b>'+(s.source==='stock'?'МойСклад':s.source==='manual'?'Сохранённые объявления':'Объявления')+'</b><span class="sub">'+esc(states[s.state]||s.state)+(s.state==='ready'?' · '+s.results.length:'')+'</span>'+
+    const sources=channels.filter(s=>view==='stock'?s.source==='stock':view==='market'?['manual','market'].includes(s.source):true).map(s=>'<div class="domain-box"><b>'+(s.source==='stock'?'МойСклад':s.source==='manual'?'Сохранённые объявления':'Объявления')+'</b><span class="sub">'+esc(states[s.state]||s.state)+(s.state==='ready'?' · '+s.results.length:'')+'</span>'+
       (s.results||[]).map((r,i)=>'<div class="row between"><span>'+esc(r.title)+' · '+esc(r.purchase??'Цена по запросу')+' '+esc(r.currency)+(r.link&&/^https:\/\//i.test(r.link)?' · <a target="_blank" rel="noreferrer" href="'+esc(r.link)+'">Объявление</a>':'')+'</span>'+action('source','В расчёт',s.source+':'+i)+'</div>').join('')+'</div>').join('');
     const messages=(t?.messages||[]).map(m=>'<li class="wf-message"><small>'+ (m.incoming?(m.parsed?.input_kind==='voice'?'Поставщик · голосовое':'Поставщик'):'Менеджер')+' · '+esc(new Date(m.at).toLocaleString('ru-RU'))+(m.delivery?' · '+esc(states[m.delivery]||m.delivery):'')+'</small><p>'+esc(m.text||'Фото автомобиля')+'</p>'+
       ((m.photos||[]).length?'<div class="wf-photos">'+m.photos.map((key,i)=>images.has(key)?'<img alt="Фото автомобиля" src="'+esc(images.get(key))+'">':action('photo','Фото '+(i+1),key)).join('')+'</div>':'')+
@@ -109,15 +109,34 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
     const feedback=unlinked?'<form class="domain-box" id="wf-link-car">'+carPicker+'<button class="btn small">Записать выбранную машину</button></form>':request()?.status==='think'?'<form class="domain-box" id="wf-feedback"><h3>Реакция клиента на КП</h3><label class="field">Итог<select data-wf="outcome">'+
       [['think','Продолжает выбирать'],['won','Заказ оформлен'],['lost','Отказ'],['no_answer','Не дозвонились']].map(([key,title])=>'<option value="'+key+'" '+((v.outcome||'think')===key?'selected':'')+'>'+title+'</option>').join('')+
       '</select></label>'+(v.outcome==='won'?carPicker:v.outcome==='lost'?reasonPicker:'')+input('note','Комментарий',v.note)+input('next','Следующий контакт',v.next,'datetime-local')+'<button class="btn small">Записать результат</button></form>':'';
-    const sourcePanel='<details class="domain-box"><summary>МойСклад, Авто.ру и Авито</summary>'+sources+(writable?action('retry','Обновить поиск')+
-      '<div class="row wrap"><a class="btn small ghost" target="_blank" rel="noreferrer" href="https://auto.ru/cars/all/">Открыть Авто.ру</a><a class="btn small ghost" target="_blank" rel="noreferrer" href="https://www.avito.ru/rossiya/avtomobili?q='+encodeURIComponent(request()?.model||'')+'">Найти на Авито</a></div><form id="wf-listing"><h4>Добавить объявление по ссылке</h4>'+input('listingUrl','Ссылка на объявление',v.listingUrl,'url','required')+input('listingTitle','Автомобиль',v.listingTitle,'text','required')+input('listingPrice','Цена объявления, ₽',v.listingPrice,'number','min="1"')+listingFields(v)+'<button class="btn small">Сохранить объявление</button></form>':'')+'</details>';
+    const listingTools=
+      '<div class="row wrap"><a class="btn small ghost" target="_blank" rel="noreferrer" href="https://auto.ru/cars/all/">Открыть Авто.ру</a><a class="btn small ghost" target="_blank" rel="noreferrer" href="https://www.avito.ru/rossiya/avtomobili?q='+encodeURIComponent(request()?.model||'')+'">Найти на Авито</a></div><form id="wf-listing"><h4>Добавить объявление по ссылке</h4>'+input('listingUrl','Ссылка на объявление',v.listingUrl,'url','required')+input('listingTitle','Автомобиль',v.listingTitle,'text','required')+input('listingPrice','Цена объявления, ₽',v.listingPrice,'number','min="1"')+listingFields(v)+'<button class="btn small">Сохранить объявление</button></form>';
+    const sourcePanel='<details class="domain-box"><summary>МойСклад, Авто.ру и Авито</summary>'+sources+(writable?action('retry','Обновить поиск')+listingTools:'')+'</details>';
     const waiting=threads.filter(t=>t.followup==='sent').length;
     const answered=threads.filter(t=>t.messages?.some(m=>m.incoming)).length;
     const filterPanel=inbox.lot_media&&writable?'<details class="domain-box"><summary>Фильтры подбора'+(Object.keys(spec.filters||{}).length?' · '+Object.keys(spec.filters).length:'')+'</summary><form id="wf-filters"><div class="lot-filter-fields">'+window.PodborLotTools.inputs(spec.filters)+'</div><button class="btn small" type="submit">Применить фильтры</button></form></details>':'';
-    return orderHtml(inbox.order)+selection+feedback+filterPanel+(inbox.manager_flow?window.PodborLots.comparison(request()||{},inbox,domain().options()):'')+sourcePanel+(inbox.manager_flow?window.PodborLots.callQueue(inbox.listings,writable):'')+'<section class="wf-inbox"><div class="row between"><h3>'+(waiting===1?'Ждём ответ на вопрос':waiting?'Ждём ответы на вопросы · '+waiting:'Ответили '+answered+' из '+threads.length)+'</h3>'+action('refresh','Обновить ответы')+'</div>'+alert+(writable?search:'')+
+    const supplierPanel='<section class="wf-inbox"><div class="row between"><h3>'+(waiting===1?'Ждём ответ на вопрос':waiting?'Ждём ответы на вопросы · '+waiting:'Ответили '+answered+' из '+threads.length)+'</h3>'+action('refresh','Обновить ответы')+'</div>'+alert+(writable?search:'')+
       (threads.length?'<label class="field">Диалог<select data-wf="thread">'+(!thread?'<option value="">Выберите поставщика</option>':'')+threads.map(t=>'<option value="'+esc(t.id)+'" '+(t.id===thread?'selected':'')+'>'+esc(t.name)+' · '+esc(t.code)+'</option>').join('')+'</select></label>':'<p class="footnote">Запрос поставщикам ещё не отправлен.</p>')+
       (t?'<p class="footnote">'+(t.followup?'<b>'+esc(window.requestProgress({threads:[t]},[],[]).rows[0].label)+'</b> · ':'')+'Первый запрос · '+esc(states[t.delivery]||'Подготовлен')+'</p><ol class="wf-log">'+messages+'</ol>'+(writable?'<form id="wf-reply"><label class="field">Ответ через бота<textarea data-wf="reply" required maxlength="2500" placeholder="Уточните состояние, цену или срок">'+esc(v.reply||'')+'</textarea></label><button class="btn small">Отправить поставщику</button></form>':''):'')+
       '</section>';
+    if(view==='suppliers')return supplierPanel+(!threads.length&&Object.hasOwn(inbox,'eligible')&&!inbox.eligible?'<p class="compose-note">Для этой марки нет подходящих поставщиков. Сообщите администратору марку и модель.</p>':'');
+    if(view==='stock'||view==='market'){
+      const channel=(inbox.sources||[]).find(s=>s.source===view);
+      const note=channel?'':'<p class="compose-note">'+(view==='stock'?'По этой заявке нет результатов из МойСклад.':'По этой заявке нет результатов автоматического поиска.')+'</p>';
+      return alert+note+sources+(writable?action('retry','Обновить поиск'):'')+
+        (view==='market'&&writable?'<details class="domain-box"><summary>Добавить объявление</summary>'+listingTools+'</details>':'')+
+        (view==='market'&&inbox.manager_flow?window.PodborLots.callQueue(inbox.listings,writable):'');
+    }
+    const result=orderHtml(inbox.order)+selection+feedback;
+    if(view==='order')return alert+result;
+    if(view==='saved')return alert+filterPanel+(inbox.manager_flow?window.PodborLots.comparison(request()||{},inbox,domain().options()):'');
+    return orderHtml(inbox.order)+selection+feedback+filterPanel+(inbox.manager_flow?window.PodborLots.comparison(request()||{},inbox,domain().options()):'')+sourcePanel+(inbox.manager_flow?window.PodborLots.callQueue(inbox.listings,writable):'')+supplierPanel;
+  }
+  function optionChannel(o){
+    if(o.calculation?.supplier_thread || inbox?.threads?.some(t=>t.messages?.some(m=>m.option_id===o.id)))return 'suppliers';
+    if(o.input?.vehicle?.source_channel==='stock'||o.source_name==='МойСклад')return 'stock';
+    if(o.input?.vehicle?.source_channel==='market'||o.input?.vehicle?.listing_url || /^(https?:\/\/|Объявление$)/i.test(o.source_name||''))return 'market';
+    return '';
   }
   function photoPicker(d){
     const upload=inbox?.lot_media?'<div class="lot-drop"><label>Добавить фото<input type="file" accept="image/*" multiple data-upload-photos></label><small>Можно выбрать несколько снимков или перетащить их сюда. До 10 фото в КП.</small><span role="status" data-upload-status></span></div>':'';
@@ -203,13 +222,13 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
       if(act==='use'){const t=inbox.threads.find(t=>t.id===thread);const m=t?.messages.find(m=>m.id===val);if(m)draft=draftFrom(t,m);}
       if(act==='source'){
         const [name,index]=val.split(':');const row=name==='manual'?inbox.listings?.[index]:inbox.sources.find(s=>s.source===name)?.results[index];
-        if(row)draft={title:row.title,vehicle:{...row.vehicle,listing_url:row.link||undefined},purchase:row.calls?.find(c=>c.actual_price!=null)?.actual_price??(row.quote_mode==='turnkey'?'':row.purchase)??'',term:row.term,currency:row.currency,scenario:row.currency==='RUB'?'rf':'import',base_rate:row.currency==='RUB'?1:'',source_name:name==='stock'?'МойСклад':String(row.link||'Объявление').slice(0,200),client_price:''};
+        if(row)draft={title:row.title,vehicle:{...row.vehicle,source_channel:name==='stock'?'stock':'market',listing_url:row.link||undefined},purchase:row.calls?.find(c=>c.actual_price!=null)?.actual_price??(row.quote_mode==='turnkey'?'':row.purchase)??'',term:row.term,currency:row.currency,scenario:row.currency==='RUB'?'rf':'import',base_rate:row.currency==='RUB'?1:'',source_name:name==='stock'?'МойСклад':String(row.link||'Объявление').slice(0,200),client_price:''};
       }
       if(draft&&domain().startDraft(draft)){previewPhotos(domain().getDraft());requestAnimationFrame(()=>document.querySelector('#domainOptionForm')?.scrollIntoView({block:'start'}));}
     });
   });
   root.addEventListener('submit',event=>{
-    const form=event.target;if(form.matches('[data-lot-call]')){
+    const form=event.target;if(form.matches('[data-lot-call]')&&(root.id!=='app'||form.closest('.mini-work'))){
       event.preventDefault();if(busy||isBusy())return;
       const button=form.querySelector('button[type="submit"]');button.disabled=true;busy=true;
       (async()=>{try{if(await window.PodborLots.saveCall(form,inbox.listings,id,api)){await refresh();render();flash('Звонок сохранён');}}
@@ -277,5 +296,5 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
     }
     return d;
   }
-  return {savePhotos,extended:()=>!!inbox?.manager_flow,reset,load,networkLoad,networkHtml,policyHtml,deliveryHtml,inboxHtml,photoPicker,existingPhotos,dirty:()=>edited,busy:()=>busy};
+  return {savePhotos,optionChannel,extended:()=>!!inbox?.manager_flow,reset,load,networkLoad,networkHtml,policyHtml,deliveryHtml,inboxHtml,photoPicker,existingPhotos,dirty:()=>edited,busy:()=>busy};
 };
