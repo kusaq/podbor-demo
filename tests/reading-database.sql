@@ -67,6 +67,21 @@ begin
  perform bot_read_decide(84532,87116,rev,'noterm');
  assert (select state from bot_readings where revision=rev)='ready';
  assert (select count(*) from bot_messages where thread_id=th and actor_id=84532)=1;
+ -- Skip permits an optional preference after the mandatory lead facts are known.
+ insert into bot_jobs(id,actor_id,payload)
+ select n,84531,jsonb_build_object('message',jsonb_build_object('text','Toyota Camry','from',jsonb_build_object('id',84531),'chat',jsonb_build_object('type','private','id',84531)))
+ from generate_series(87117,87120) n;
+ item:=bot_read_start(84531,87117,null,true,true,'{}',null);
+ fields:='{"brand":"Toyota","model":"Camry","client_name":"Иван","phone":"70000000001","budget":3000000}';
+ rev:=bot_read_finish(87117,(item->>'lease')::uuid,'',fields,'Какой цвет предпочитает клиент?');
+ perform bot_read_decide(84531,87118,rev,'skip');
+ assert (select question='' and r.fields->>'budget'='3000000' from bot_readings r where r.revision=rev);
+ assert not exists(select 1 from bot_intakes where user_id=84531);
+ item:=bot_read_start(84531,87119,null,true,true,'{}',null);
+ rev:=bot_read_finish(87119,(item->>'lease')::uuid,'',fields,'Какой цвет и какой бюджет выбрал клиент?');
+ perform bot_read_decide(84531,87120,rev,'skip');
+ assert (select paused and question<>'' from bot_readings where revision=rev);
+ assert not has_table_privilege('authenticated','public.bot_cancel_checks','select');
  assert not has_function_privilege('authenticated','public.bot_read_claim(uuid)','execute');
  assert not has_table_privilege('anon','public.bot_readings','select');
 end $$;

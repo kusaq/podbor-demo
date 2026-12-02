@@ -19,11 +19,19 @@ export class BotEngine{
    if(write){if(UUID.test(write[1]))await this.p.openReply(actor,write[1],job.id);return;}
    const action=data.match(/^act:(note|edit|offer|dispatch|option|sent):(.+)$/);
    if(action){if(actor.role!=='supplier'&&UUID.test(action[2]))await this.p.openReply(actor,action[2],job.id,action[1]);return;}
-   const review=data.match(/^rd(yes|send|noterm|no|edit):(.+)$/);
+   const cancel=data.match(/^(rdno|leadno|cancel|keep|drop):(.+)$/);
+   if(cancel){
+    if(UUID.test(cancel[2])){
+     const kind={rdno:'reading',leadno:'intake',cancel:'proposal'}[cancel[1]];
+     await this.p.cancelCheck(actor,job.id,kind||'',cancel[2],kind?'ask':cancel[1]);
+    }
+    return;
+   }
+   const review=data.match(/^rd(yes|send|noterm|skip|edit):(.+)$/);
    if(review){if(UUID.test(review[2]))await this.p.readDecision(actor,job.id,review[2],review[1]);return;}
    const list=data.match(/^nav:(requests|created|threads):(\d{1,5})$/);
    if(list){if(list[1]==='threads'||actor.role==='supplier')await this.p.threads(actor,Number(list[2]));else await this.p.requests(actor,Number(list[2]),list[1]==='created'?'created':'updated');return;}
-   if(/^(leadpick|leadpage):/.test(data)){const [act,id,index]=data.split(':');if(UUID.test(id)&&/^\d{1,6}$/.test(index)&&actor.role!=='supplier')await this.p.intakeRoute(actor,job.id,id,act==='leadpick'?'toggle':'page',Number(index));return;}if(/^(leadok|leadno):/.test(data)){const [action,id]=data.split(':');if(UUID.test(id)&&actor.role!=='supplier')await this.p.intakeDecision(actor,job.id,id,action==='leadok');return;}if(/^(confirm|cancel):/.test(data)){const [action,id]=data.split(':');if(!UUID.test(id))return;await this.p.decide(actor,id,action==='confirm');return;}if(data.startsWith('addpic:')){const id=data.slice(7);if(UUID.test(id)&&actor.role==='supplier')await this.p.attachPhotos(actor,id,job.id);return;}if(data.startsWith('review:')){const id=data.slice(7);if(UUID.test(id)&&actor.role!=='supplier')await this.p.reviewSupplier(actor,id);return;}if(data.startsWith('request:')){const id=data.slice(8);if(!UUID.test(id))return;await this.p.selectRequest(actor,id);return;}if(data.startsWith('thread:')){const id=data.slice(7);if(!UUID.test(id))return;await this.p.selectThread(actor,id);return;}return;}
+   if(/^(leadpick|leadpage):/.test(data)){const [act,id,index]=data.split(':');if(UUID.test(id)&&/^\d{1,6}$/.test(index)&&actor.role!=='supplier')await this.p.intakeRoute(actor,job.id,id,act==='leadpick'?'toggle':'page',Number(index));return;}if(/^leadok:/.test(data)){const [action,id]=data.split(':');if(UUID.test(id)&&actor.role!=='supplier')await this.p.intakeDecision(actor,job.id,id,action==='leadok');return;}if(/^confirm:/.test(data)){const [action,id]=data.split(':');if(!UUID.test(id))return;await this.p.decide(actor,id,action==='confirm');return;}if(data.startsWith('addpic:')){const id=data.slice(7);if(UUID.test(id)&&actor.role==='supplier')await this.p.attachPhotos(actor,id,job.id);return;}if(data.startsWith('review:')){const id=data.slice(7);if(UUID.test(id)&&actor.role!=='supplier')await this.p.reviewSupplier(actor,id);return;}if(data.startsWith('request:')){const id=data.slice(8);if(!UUID.test(id))return;await this.p.selectRequest(actor,id);return;}if(data.startsWith('thread:')){const id=data.slice(7);if(!UUID.test(id))return;await this.p.selectThread(actor,id);return;}return;}
   let m=u.message;if(!m)return;let original=m.text||m.caption||'';if(/^\/(start|help)(?:@\w+)?$/.test(original.trim())){await this.p.help(actor);return;}
   if(/^\/requests(?:@\w+)?$/.test(original.trim())){await this.p.requests(actor);return;}
   if(/^\/threads(?:@\w+)?$/.test(original.trim())){await this.p.threads(actor);return;}

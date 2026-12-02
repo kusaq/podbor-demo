@@ -65,13 +65,22 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  assert.match(last(manager).text,/Перешлите сообщение/);
  await bot.send(manager,{reply_to_message:{message_id:last(manager).message_id},text:'Ирина'});const irina=last(manager);assert.match(irina.text,/телефон/);
  await bot.send(manager,{text:'Новая заявка Toyota Corolla'});const secondLead=last(manager);
- await bot.send(manager,{text:'9991234567'});assert.match(last(manager).text,/Нажмите «Ответить»/);
+ await bot.send(manager,{text:'9991234567'});assert.match(last(manager).text,/смахните его для ответа/);
  await bot.send(manager,{reply_to_message:{message_id:irina.message_id},text:'9991234567'});const revisedIrina=last(manager);
  assert.match(revisedIrina.text,/марку, модель/);assert.doesNotMatch(revisedIrina.text,/Corolla/);
  await bot.send(manager,{reply_to_message:{message_id:irina.message_id},text:'Срок 90 дней'});assert.match(last(manager).text,/Ответить|черновик/);
- await bot.click(manager,keys(secondLead).find(b=>b.callback_data.startsWith('rdno:')).callback_data);
- await bot.click(manager,keys(revisedIrina).find(b=>b.callback_data.startsWith('rdno:')).callback_data);
- await bot.click(manager,keys(last(manager))[0].callback_data);assert.equal(keys(last(manager))[0].text,'Новая заявка');
+ const cancelLead=keys(secondLead).find(b=>b.text==='Отменить').callback_data;
+ await bot.click(manager,cancelLead);
+ const cancelModal=last(manager);assert.match(cancelModal.text,/Точно отменить черновик заявки/);
+ assert.deepEqual(keys(cancelModal).map(b=>b.text),['Оставить черновик','Да, отменить']);
+ await bot.click(manager,keys(cancelModal)[0].callback_data);
+ assert.match(last(manager).text,/Черновик сохранён/);
+ await bot.click(manager,keys(cancelModal)[1].callback_data);assert.match(last(manager).text,/уже не действует/);
+ await bot.click(manager,cancelLead);await bot.click(manager,keys(last(manager))[1].callback_data);
+ assert.match(last(manager).text,/Черновик отменён/);
+ await bot.click(manager,keys(revisedIrina).find(b=>b.text==='Отменить').callback_data);
+ await bot.click(manager,keys(last(manager))[1].callback_data);
+ await bot.click(manager,keys(last(manager)).find(b=>b.text==='В меню').callback_data);assert.equal(keys(last(manager))[0].text,'Новая заявка');
  const supplierMini=await pageAt(root,supplier,phone);await supplierMini.goto(home);await supplierMini.getByRole('heading',{name:'Кабинет поставщика'}).waitFor();
  await shot(supplierMini,'supplier-mobile.png');await supplierMini.getByRole('button',{name:'Вернуться в чат с ботом'}).click();assert(await supplierMini.evaluate(()=>window.testChatReturned));
  const page=await pageAt(root,actor);await page.goto(home+'admin.html');
@@ -132,10 +141,14 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  const prompt=bot.messages.filter(m=>String(m.chat_id)===String(manager)).at(-1);assert.match(prompt.text,/имя/);assert.doesNotMatch(prompt.text,/Телефон: …/);assert.match(prompt.text,/Toyota Camry/);
  await bot.send(manager,{reply_to_message:{message_id:prompt.message_id},text:'Имя: Клиент проверки\nТелефон: 8 (999) 123-45-67\nГород: Казань\nПоколение: XV70'});
  const preview=bot.messages.filter(m=>String(m.chat_id)===String(manager)).at(-1);const confirm=keys(preview).find(b=>b.callback_data.startsWith('rdyes:'));assert.equal(confirm.text,'Да, всё верно');assert.equal(confirm.style,'primary');
- await bot.click(manager,keys(preview).find(b=>b.text==='Уточнить').callback_data);
- await bot.send(manager,{reply_to_message:{message_id:last(manager).message_id},text:'Комплектация: Elegance'});const corrected=bot.messages.filter(m=>String(m.chat_id)===String(manager)).at(-1);assert.match(corrected.text,/Elegance/);
+ await bot.send(manager,{reply_to_message:{message_id:preview.message_id},text:'Комплектация: Elegance'});const corrected=bot.messages.filter(m=>String(m.chat_id)===String(manager)).at(-1);assert.match(corrected.text,/Elegance/);
  await bot.click(manager,confirm.callback_data);assert.equal(dbRead("select to_jsonb(count(*)) from crm_requests where created_by=:'manager';",{manager}),0);
  await bot.click(manager,keys(corrected).find(b=>b.text==='Да, всё верно').callback_data);
+ const routingBeforeCancel=last(manager);
+ await bot.click(manager,keys(routingBeforeCancel).find(b=>b.callback_data.startsWith('leadno:')).callback_data);
+ assert.match(last(manager).text,/Точно отменить создание заявки/);
+ await bot.click(manager,keys(last(manager)).find(b=>b.text==='Оставить черновик').callback_data);
+ assert.deepEqual(keys(last(manager)).filter(b=>b.callback_data?.startsWith('lead')),keys(routingBeforeCancel).filter(b=>b.callback_data?.startsWith('lead')));
  const excluded=keys(last(manager)).find(b=>b.text.includes('Поставщик склад'));assert(excluded);
  await bot.click(manager,excluded.callback_data);const routed=bot.messages.filter(m=>String(m.chat_id)===String(manager)).at(-1);assert.match(routed.text,/1 из 2/);
  const accepted=keys(routed).find(b=>b.callback_data.startsWith('leadok:'));assert.match(accepted.text,/· 1$/);await bot.click(manager,accepted.callback_data);const opened=bot.messages.find(m=>m.text.startsWith('Заявка создана'));assert(opened);
@@ -143,9 +156,13 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  const rid=dbRead("select to_jsonb(id) from crm_requests where created_by=:'manager' and assigned_to=:'manager' and source_text=:'clientText';",{manager,clientText});assert(rid);
  assert(bot.messages.some(m=>String(m.chat_id)===String(supplier)&&m.text?.includes('Отдельно укажите доставку до Казани.')));
  const tid=dbRead("select to_jsonb(id) from bot_threads where request_id=:'rid' and supplier_id=:'supplier';",{rid,supplier});assert(tid);await bot.send(manager,{text:'/requests'});await bot.click(manager,keys(last(manager)).find(b=>b.callback_data==='request:'+rid).callback_data);assert.equal(new URL(keys(last(manager))[0].web_app.url).searchParams.get('request'),rid);const noteButton=keys(last(manager)).find(b=>b.text==='Добавить заметку');await bot.click(manager,noteButton.callback_data);const notePrompt=last(manager);
- await bot.send(manager,{text:'Добавь заметку: клиент перезвонит'});assert.match(last(manager).text,/Нажмите «Ответить»/);
+ await bot.send(manager,{text:'Добавь заметку: клиент перезвонит'});assert.match(last(manager).text,/смахните его для ответа/);
  await bot.send(manager,{reply_to_message:{message_id:notePrompt.message_id},text:'Клиент перезвонит вечером'});const noteDraft=last(manager);
- assert.match(noteDraft.text,/Клиент перезвонит вечером/);await bot.click(manager,keys(noteDraft).find(b=>b.callback_data.startsWith('confirm:')).callback_data);
+ assert.match(noteDraft.text,/Клиент перезвонит вечером/);
+ await bot.click(manager,keys(noteDraft).find(b=>b.callback_data.startsWith('cancel:')).callback_data);
+ assert.match(last(manager).text,/Точно отменить это действие/);
+ await bot.click(manager,keys(last(manager)).find(b=>b.text==='Оставить черновик').callback_data);
+ await bot.click(manager,keys(last(manager)).find(b=>b.callback_data.startsWith('confirm:')).callback_data);
  await bot.send(supplier,{text:'/threads'});await bot.click(supplier,keys(last(supplier)).find(b=>b.callback_data==='thread:'+tid).callback_data);assert.match(last(supplier).text,/голосов/);assert.equal(dbRead("select to_jsonb(count(*)) from bot_threads where request_id=:'rid';",{rid}),1);
  const entry=new URL(opened.reply_markup.inline_keyboard[0][0].web_app.url);assert.equal(entry.searchParams.get('request'),rid);
  if(process.env.CATALOG_BEFORE){const before=await pageAt(path.resolve(process.env.CATALOG_BEFORE),admin,phone);await before.goto(home);await before.locator('[data-a="viewCabinet"][data-v="manager"]').click();await before.locator('[data-a="openRequest"]').first().click();await before.locator('[data-a="openWorkCrm"]').scrollIntoViewIfNeeded();await shot(before,'request-before.png');await before.close();}
@@ -183,7 +200,7 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  await managerDesk.getByRole('button',{name:'Обновить ответы'}).click();await managerDesk.locator('[data-wf="thread"]').selectOption(tid);
  const company=dbRead("select to_jsonb(company_id) from bot_threads where id=:'tid'",{tid});
  sql("insert into bot_session_companies(company_id) values(:'company')",{company},true);
- await bot.send(supplier,{text:'Срок теперь 90 дней'});assert.match(last(supplier).text,/Нажмите «Ответить»/);
+ await bot.send(supplier,{text:'Срок теперь 90 дней'});assert.match(last(supplier).text,/смахните его для ответа/);
  await bot.send(supplier,{reply_to_message:{message_id:original.message_id},text:'Срок теперь 90 дней'});
  const update=rpc('bot_read_claim',{p_company:company});assert.equal(update.question,null);
  rpc('bot_read_finish',{p_job:update.job_id,p_lease:update.lease,p_summary:'Срок теперь 90 дней.',p_fields:{kind:'clarification'}});
@@ -194,7 +211,7 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  // Exercise the real receiver and CRM projection. Supply the recognizer result at its boundary.
  await bot.drain();
  const question=bot.messages.findLast(m=>String(m.chat_id)===String(supplier)&&m.text.includes('Уточните срок поставки'));
- assert(question);const replyButton=keys(question).find(b=>b.text==='Ответить менеджеру');assert(replyButton);await bot.click(supplier,replyButton.callback_data);const answerPrompt=last(supplier);assert.equal(answerPrompt.reply_markup.force_reply,true);
+ assert.match(question.text,/Смахните это сообщение для ответа/);assert.deepEqual(keys(question),[]);const answerPrompt=question;
  assert.equal(rpc('crm_workflow',{p_actor:manager,p_action:'delivery',p:{request_id:rid}}).threads.find(t=>t.id===tid).followup,'sent');
  await managerDesk.getByRole('button',{name:'Обновить ответы'}).click();await managerDesk.locator('.wf-inbox').getByRole('heading',{name:'Ждём ответ на вопрос',exact:true}).waitFor();
 
@@ -203,8 +220,8 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  assert(delayed?.text.startsWith('Обновление по заявке'));
  assert.equal(rpc('crm_workflow',{p_actor:manager,p_action:'delivery',p:{request_id:rid}}).threads.find(t=>t.id===tid).followup,'sent');
  await managerDesk.locator('[data-wf="reply"]').fill('Какой пробег?');await managerDesk.getByRole('button',{name:'Отправить поставщику'}).click();await managerDesk.locator('.wf-log').getByText('Какой пробег?',{exact:true}).waitFor();await bot.drain();
- const otherQuestion=last(supplier);assert.match(otherQuestion.text,/Какой пробег/);assert(!otherQuestion.reply_markup.force_reply);
- await bot.send(supplier,{text:'90 дней'});assert.match(last(supplier).text,/Нажмите «Ответить»/);
+ const otherQuestion=last(supplier);assert.match(otherQuestion.text,/Какой пробег/);assert(!otherQuestion.reply_markup?.force_reply);
+ await bot.send(supplier,{text:'90 дней'});assert.match(last(supplier).text,/смахните его для ответа/);
  await bot.send(supplier,{reply_to_message:{message_id:answerPrompt.message_id},voice:{file_id:'fixture-voice',duration:4}});
  const voice=rpc('bot_read_claim',{p_company:company});assert.equal(voice.kind,'voice');assert.equal(voice.question,'Уточните срок поставки');
  rpc('bot_read_finish',{p_job:voice.job_id,p_lease:voice.lease,p_summary:'Около трёх недель.',p_fields:{kind:'clarification'}});
@@ -371,9 +388,10 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  await bot.send(supplier,{reply_to_message:{message_id:roverDialog.message_id},text:roverQuote});
  const missingTerm=last(supplier);
  assert.match(missingTerm.text,/Какой срок поставки/);
- const skip=keys(missingTerm).find(b=>b.text==='Отправить без срока');assert(skip);
- await bot.click(supplier,keys(missingTerm).find(b=>b.text==='Указать срок').callback_data);
- await bot.send(supplier,{reply_to_message:{message_id:last(supplier).message_id},text:'Гдето месяц'});
+ assert.match(missingTerm.text,/Смахните это сообщение для ответа/);
+ assert.deepEqual(keys(missingTerm).map(b=>b.text),['Пропустить','Отменить']);
+ const skip=keys(missingTerm)[0];
+ await bot.send(supplier,{reply_to_message:{message_id:missingTerm.message_id},text:'Гдето месяц'});
  const finalQuote=last(supplier);
  assert.match(finalQuote.text,/Срок: примерно месяц/);assert.doesNotMatch(finalQuote.text,/Какой срок/);
  assert.deepEqual(roverMessages(),[]);
@@ -383,18 +401,49 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  const [savedQuote]=roverMessages();assert.equal(roverMessages().length,1);
  assert.deepEqual(savedQuote,{kind:'quote',model:'Range Rover',years:'2025',mileage:350,color:'Серый',purchase:17000000,currency:'RUB',quote_mode:'turnkey',logistics:400000,duty:3500000,recycling:3500000,term:'примерно месяц',input_kind:'text'});
  await bot.send(supplier,{reply_to_message:{message_id:roverDialog.message_id},text:roverQuote});
- const skipCurrent=keys(last(supplier)).find(b=>b.text==='Отправить без срока');
- await bot.click(supplier,skipCurrent.callback_data);await bot.click(supplier,skipCurrent.callback_data);
+ const skipCurrent=keys(last(supplier)).find(b=>b.text==='Пропустить');
+ await bot.click(supplier,skipCurrent.callback_data);const skipped=last(supplier);assert.match(skipped.text,/Срок пропущен/);
+ assert.equal(roverMessages().length,1);await bot.click(supplier,skipCurrent.callback_data);assert.equal(roverMessages().length,1);
+ await bot.click(supplier,keys(skipped).find(b=>b.text==='Передать обновление менеджеру').callback_data);
  assert.equal(roverMessages().length,2);assert.equal(roverMessages()[1].term,undefined);
  // Persist the damaged state produced by the previous version, then resume it
  // through the normal Telegram entry point. The original revision still exists.
  await bot.send(supplier,{reply_to_message:{message_id:roverDialog.message_id},text:roverQuote});
  await bot.send(supplier,{reply_to_message:{message_id:last(supplier).message_id},text:'Гдето месяц'});
- const damaged=last(supplier),revision=keys(damaged).find(b=>b.callback_data.startsWith('rdedit:')).callback_data.slice(7);
+ const damaged=last(supplier),revision=keys(damaged).find(b=>b.callback_data.startsWith('rdno:')).callback_data.slice(5);
  sql("update bot_readings set fields=fields-array['term','logistics','duty','recycling'],question='Какой срок поставки? Если пока неизвестен, так и напишите.' where actor_id=:'supplier' and thread_id=:'roverThread' and revision=:'revision'",{supplier,roverThread,revision});
  await bot.send(supplier,{reply_to_message:{message_id:damaged.message_id},text:'гдето месяц'});
  await bot.click(supplier,keys(last(supplier)).find(b=>b.text==='Передать обновление менеджеру').callback_data);
  assert.deepEqual(roverMessages()[2],savedQuote);
+ // The reader can rephrase a question on every attempt. Keep the financial gate closed,
+ // keep the same card after a second unsuccessful reply, and accept a later explicit answer.
+ await bot.send(supplier,{reply_to_message:{message_id:roverDialog.message_id},text:'Цена в долларах, курс уточняется'});
+ const priceFields={kind:'quote',purchase:9500,currency:'USD',model:'Range Rover'};
+ async function readerResult(summary,question,fields=priceFields){
+  const task=rpc('bot_read_claim',{p_company:company});assert(task?.lease);
+  rpc('bot_read_finish',{p_job:task.job_id,p_lease:task.lease,p_summary:summary,p_fields:fields,p_question:question});
+  await bot.drain();return last(supplier);
+ }
+ const firstPrice=await readerResult('Сумму нужно сверить.','Какая итоговая цена и валюта?');
+ const privateCount=roverMessages().length;
+ await bot.send(supplier,{reply_to_message:{message_id:firstPrice.message_id},text:'надо посмотреть'});
+ const stalledPrice=await readerResult('Сумму нужно сверить.','Уточните окончательную сумму и валюту?');
+ assert.doesNotMatch(stalledPrice.text,/Уточните окончательную|Какая итоговая/);
+ assert.match(stalledPrice.text,/Не удалось разобрать/);
+ await bot.send(supplier,{reply_to_message:{message_id:stalledPrice.message_id},text:'хм, позже'});
+ const unchanged=await readerResult('Сумму нужно сверить.','В какой валюте и сколько стоит?');
+ assert.match(unchanged.text,/Дополнение сохранено/);
+ assert.doesNotMatch(unchanged.text,/В какой валюте|Черновик обновления/);
+ assert.deepEqual(keys(unchanged),keys(stalledPrice));
+ await bot.click(supplier,keys(unchanged).find(b=>b.text==='Пропустить').callback_data);
+ const parked=last(supplier);assert.match(parked.text,/Черновик сохранён/);
+ assert.deepEqual(keys(parked).map(b=>b.text),['Отменить']);assert.equal(roverMessages().length,privateCount);
+ await bot.send(supplier,{reply_to_message:{message_id:parked.message_id},text:'Итого под ключ 9500000 RUB, в наличии'});
+ const fixedPrice=await readerResult('Итого 9 500 000 рублей под ключ, в наличии.','',{...priceFields,currency:'RUB',purchase:9500000,quote_mode:'turnkey',term:'в наличии'});
+ assert.match(fixedPrice.text,/9.500.000 RUB/);assert.equal(roverMessages().length,privateCount);
+ await bot.click(supplier,keys(fixedPrice).find(b=>b.text==='Передать обновление менеджеру').callback_data);
+ assert.equal(roverMessages().length,privateCount+1);assert.equal(roverMessages().at(-1).purchase,9500000);
+ console.log('PASS unanswered price: one question, stable draft, skip without publication, later correction and explicit send');
  console.log('PASS supplier Range Rover: approximate month, complete costs, optional ETA and single publication');
  console.log('PASS video request: long catalog model and trim, stated name, missing phone, budget, edited filters and a single supplier');
  await desk.locator('tr[data-action="user"][data-id="'+manager+'"]').click();await desk.locator('#userActive').uncheck();await desk.locator('#userForm button[type=submit]').click();

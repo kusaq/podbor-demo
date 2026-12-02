@@ -11,6 +11,8 @@ create table if not exists public.bot_readings (
  summary text not null default '', question text not null default '', jpeg text,
  lease uuid, retry_at timestamptz not null default now(), created_at timestamptz not null default now()
 );
+alter table public.bot_readings add column if not exists paused boolean not null default false;
+alter table public.bot_readings add column if not exists parent_job bigint references public.bot_readings(job_id);
 create index if not exists bot_read_queue on public.bot_readings(company_id,retry_at) where state='waiting';
 create index if not exists bot_read_actor on public.bot_readings(actor_id,thread_id,job_id desc) where state in ('waiting','ready','editing');
 alter table public.bot_readings enable row level security;
@@ -74,7 +76,7 @@ begin
  if not has_reader and not p_inline then return jsonb_build_object('handled',false,'offline',true); end if;
  if prior.job_id is not null then
   if not p_new and prior.state='waiting' and exists(select 1 from bot_jobs where id=prior.job_id and (payload->'message')?'voice') then
-   insert into bot_outbox(chat_id,actor_id,scope_company_id,thread_id,dedupe_key,body) values(p_actor,p_actor,co,p_thread,'reading:busy:'||p_job,jsonb_build_object('text','Предыдущее голосовое ещё разбирается. Когда появится черновик, нажмите «Уточнить» и пришлите дополнение.'));
+   insert into bot_outbox(chat_id,actor_id,scope_company_id,thread_id,dedupe_key,body) values(p_actor,p_actor,co,p_thread,'reading:busy:'||p_job,jsonb_build_object('text','Предыдущее голосовое ещё разбирается. Когда появится черновик, смахните его и пришлите дополнение.'));
    return '{"handled":true}';
   end if;
   if not p_new then
@@ -88,9 +90,9 @@ begin
  end if;
  if legacy.user_id is not null then delete from bot_intakes where user_id=p_actor; end if;
  if p_jpeg is not null and (p_thread is null or length(p_jpeg)>350000 or not m?'photo') then raise exception 'invalid_photo'; end if;
- insert into bot_readings(job_id,root_job,actor_id,company_id,thread_id,state,source,additions,fields,summary,question,jpeg,lease,retry_at)
+ insert into bot_readings(job_id,root_job,actor_id,company_id,thread_id,state,source,additions,fields,summary,question,jpeg,lease,retry_at,parent_job,paused)
  values(p_job,root_id,p_actor,co,p_thread,'waiting',coalesce(nullif(src,''),raw),additions,base||coalesce(p_seed,'{}'),case when p_new then '' else coalesce(prior.summary,'') end,case when p_new then '' else coalesce(prior.question,'') end,case when p_new then p_jpeg else coalesce(p_jpeg,prior.jpeg) end,
- case when p_inline then gen_random_uuid() end,case when p_inline then now()+interval '2 minutes' else now() end) returning * into d;
+ case when p_inline then gen_random_uuid() end,case when p_inline then now()+interval '2 minutes' else now() end,prior.job_id,coalesce(prior.paused,false)) returning * into d;
  if not p_inline then
   acknowledged:=case when p_thread is null then 'Разбираю пожелания клиента. Пришлю параметры на проверку.' else 'Разбираю ответ. Перед отправкой менеджеру покажу, что понял.' end;
   insert into bot_outbox(chat_id,actor_id,scope_company_id,thread_id,dedupe_key,body) values(p_actor,p_actor,co,p_thread,'reading:wait:'||p_job,jsonb_build_object('text',acknowledged));
@@ -184,72 +186,131 @@ begin
  return array_to_string(lines,E'\n');
 end $$;
 
+-- Every actionable preview carries its own immutable target, independently of its buttons.
+create or replace function public.bot_read_card(d public.bot_readings, message text, allow_skip boolean default true)
+returns jsonb language plpgsql stable security invoker set search_path=public,pg_temp as $$
+declare row_buttons jsonb; buttons jsonb;
+begin
+ row_buttons:=jsonb_build_array(jsonb_build_object('text','Отменить','callback_data','rdno:'||d.revision));
+ if d.question<>'' and allow_skip then
+  row_buttons:=jsonb_build_array(jsonb_build_object('text','Пропустить','callback_data','rdskip:'||d.revision))||row_buttons;
+ end if;
+ buttons:=jsonb_build_array(row_buttons);
+ if d.question='' then
+  buttons:=jsonb_build_array(jsonb_build_array(jsonb_build_object(
+   'text',case when d.thread_id is null then 'Да, всё верно' when bot_read_question(d) is not null then 'Отправить ответ менеджеру' else 'Передать обновление менеджеру' end,
+   'style','primary','callback_data',(case when d.thread_id is null then 'rdyes:' else 'rdsend:' end)||d.revision)))||buttons;
+ end if;
+ return jsonb_build_object('text',left(message,3920)||E'\n\nСмахните это сообщение для ответа.',
+  'input_target',jsonb_build_object('kind','draft','revision',d.revision),
+  'reply_markup',jsonb_build_object('inline_keyboard',buttons));
+end $$;
+revoke all on function public.bot_read_card(public.bot_readings,text,boolean) from public,anon,authenticated;
+grant execute on function public.bot_read_card(public.bot_readings,text,boolean) to service_role;
+
 create or replace function public.bot_read_finish(p_job bigint,p_lease uuid,p_summary text,p_fields jsonb,p_question text default '')
 returns uuid language plpgsql security invoker set search_path=public,pg_temp as $$
-declare d bot_readings; facts jsonb; msg text; voice_text text; buttons jsonb; prompt text; missing text; lead boolean; term_only boolean;
+declare d bot_readings; facts jsonb; msg text; voice_text text; prompt text; missing text; lead boolean; stalled boolean; previous bot_readings; card jsonb;
 begin
  select * into strict d from bot_readings where job_id=p_job and lease=p_lease for update;
  if d.state in ('ready','editing','confirmed','cancelled') then return d.revision; end if;
+ if d.state='superseded' and exists(select 1 from bot_outbox where dedupe_key='reading:paused:'||p_job) then
+  return (select revision from bot_readings where job_id=d.parent_job);
+ end if;
  if d.state<>'waiting' or d.retry_at<=now() or not bot_read_allowed(d) then raise exception 'expired_lease'; end if;
  lead:=d.thread_id is null;
  facts:=bot_read_fields(lead,p_fields);
  if p_summary is null or length(p_summary)>3000 or length(coalesce(p_question,''))>350 then raise exception 'invalid_summary'; end if;
  if not lead and (nullif(trim(p_summary),'') is null or p_summary~*'(https?://|www\.|t\.me/|@|\+[0-9][0-9 ()-]{8,}[0-9])') then raise exception 'invalid_supplier_text'; end if;
+ if d.parent_job is not null then
+  select * into strict previous from bot_readings where job_id=d.parent_job for update;
+  if lead and previous.fields?'filters' and facts?'filters' then
+   facts:=jsonb_set(facts,'{filters}',(previous.fields->'filters')||(facts->'filters'));
+  end if;
+  if lead then facts:=previous.fields||facts; end if;
+ end if;
  if lead then
   select string_agg(label,', ' order by pos) into missing from (values (1,'client_name','имя'),(2,'phone','телефон'),(3,'brand','марку'),(4,'model','модель'),(5,'budget','бюджет')) as needed(pos,k,label) where not facts?k;
  end if;
  prompt:=coalesce(case when p_question ~ '[[:alpha:]]' then nullif(trim(p_question),'') end,case when missing is not null then 'Уточните одним сообщением: '||missing||'.' when facts->>'kind'='unintelligible' then 'Повторите сообщение текстом или голосом.' end,'');
- msg:=case when lead then 'Правильно понял заявку?' when bot_read_question(d) is not null then 'Черновик ответа менеджеру'||E'\nВопрос: '||bot_read_question(d) else 'Черновик обновления по заявке' end;
+ -- Count progress in the fields the user was asked about, not in the model's wording.
+ -- A resolved price followed by a missing ETA is a different question.
+ stalled:=prompt<>'' and d.question<>'' and not (
+  (lead and exists(select 1 from unnest(array['client_name','phone','brand','model','budget']) k where facts?k and not d.fields?k))
+  or (not lead and prompt='Какой срок поставки? Если пока неизвестен, так и напишите.' and d.question<>prompt)
+ );
+ if stalled and not lead and d.fields->>'kind'='quote' and facts->>'kind'='unintelligible' then
+  facts:=d.fields; p_summary:=d.summary; prompt:=d.question;
+ end if;
+ if stalled and previous.paused and facts=previous.fields then
+  -- Another unsuccessful reply belongs to the same card. Its original buttons and swipe still work.
+  update bot_readings set state='superseded',jpeg=null where job_id=p_job;
+  update bot_readings set state='ready',additions=d.additions,jpeg=d.jpeg where job_id=previous.job_id returning * into previous;
+  card:=bot_read_card(previous,'Дополнение сохранено в черновике. Можно вернуться позже.');
+  insert into bot_outbox(chat_id,actor_id,thread_id,scope_company_id,dedupe_key,body)
+   values(d.actor_id,d.actor_id,d.thread_id,d.company_id,'reading:paused:'||p_job,card);
+  return previous.revision;
+ end if;
+ msg:=case when lead then 'Черновик заявки' when bot_read_question(d) is not null then 'Черновик ответа менеджеру'||E'\nВопрос менеджера: '||bot_read_question(d) else 'Черновик обновления по заявке' end;
  select transcript into voice_text from bot_jobs where id=p_job and (payload->'message')?'voice';
  if nullif(trim(voice_text),'') is not null then
   msg:=msg||E'\n\nРасшифровка\n'||left(voice_text,600)||case when length(voice_text)>600 then '…' else '' end;
  end if;
- if not lead then msg:=msg||E'\n\n'||p_summary; end if;
+ if not lead and not stalled then msg:=msg||E'\n\n'||p_summary; end if;
  if bot_read_lines(facts)<>'' then msg:=msg||E'\n\n'||bot_read_lines(facts); end if;
- if prompt<>'' then msg:=msg||E'\n\n'||prompt; end if;
- term_only:=not lead and facts->>'kind'='quote' and not (facts?'term') and prompt='Какой срок поставки? Если пока неизвестен, так и напишите.';
- buttons:=jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Уточнить','callback_data','rdedit:'||d.revision),jsonb_build_object('text','Нет, отменить','callback_data','rdno:'||d.revision)));
- if prompt='' then
-  buttons:=jsonb_build_array(jsonb_build_array(jsonb_build_object('text',case when lead then 'Да, всё верно' when bot_read_question(d) is not null then 'Отправить ответ менеджеру' else 'Передать обновление менеджеру' end,'style','primary','callback_data',(case when lead then 'rdyes:' else 'rdsend:' end)||d.revision)))||buttons;
- elsif term_only then
-  buttons:=jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Указать срок','style','primary','callback_data','rdedit:'||d.revision)),
-   jsonb_build_array(jsonb_build_object('text','Отправить без срока','callback_data','rdnoterm:'||d.revision),jsonb_build_object('text','Отменить','callback_data','rdno:'||d.revision)));
+ if stalled then
+  msg:=msg||E'\n\nНе удалось разобрать уточнение. '||case
+   when missing is not null then 'Для заявки ещё нужны '||missing||'.'
+   when prompt='Какой срок поставки? Если пока неизвестен, так и напишите.' then 'Срок можно пропустить или написать, например «примерно месяц».'
+   else 'Можно дополнить черновик позже.' end;
+ elsif prompt<>'' then msg:=msg||E'\n\n'||case when prompt='Какой срок поставки? Если пока неизвестен, так и напишите.' then 'Какой срок поставки?' else prompt end;
  end if;
- update bot_readings set state='ready',fields=facts,summary=trim(p_summary),question=prompt,
- source=case when source='' then trim(p_summary) else source end where job_id=p_job;
- insert into bot_outbox(chat_id,actor_id,thread_id,scope_company_id,dedupe_key,body) values(d.actor_id,d.actor_id,d.thread_id,d.company_id,'reading:preview:'||p_job,
- jsonb_build_object('text',left(msg,4000),'reply_markup',jsonb_build_object('inline_keyboard',buttons)));
+ update bot_readings set state='ready',fields=facts,summary=trim(p_summary),question=prompt,paused=stalled,
+ source=case when source='' then trim(p_summary) else source end where job_id=p_job returning * into d;
+ insert into bot_outbox(chat_id,actor_id,thread_id,scope_company_id,dedupe_key,body) values(d.actor_id,d.actor_id,d.thread_id,d.company_id,'reading:preview:'||p_job,bot_read_card(d,msg));
  return d.revision;
 end $$;
 
 create or replace function public.bot_read_decide(p_actor bigint,p_job bigint,p_revision uuid,p_action text)
 returns void language plpgsql security invoker set search_path=public,pg_temp as $$
-declare d bot_readings; note text; receipt jsonb; m jsonb; photo record; kb jsonb:='{}'; term_only boolean;
+declare d bot_readings; note text; receipt jsonb; m jsonb; photo record; kb jsonb:='{}'; term_only boolean; optional_lead boolean;
 begin
  perform pg_advisory_xact_lock(p_actor);
  if not exists(select 1 from bot_jobs where id=p_job and actor_id=p_actor) then raise exception 'crm_forbidden'; end if;
  if exists(select 1 from bot_outbox where dedupe_key='reading:click:'||p_job or dedupe_key='intake:'||p_job) then return; end if;
  select * into d from bot_readings where actor_id=p_actor and revision=p_revision for update;
  if not found or not bot_read_allowed(d) then raise exception 'crm_forbidden'; end if;
- -- Only the delivery-time question can be skipped. Price and currency checks still block sending.
+ -- Only optional details can advance to review. A skipped mandatory question parks the draft.
  term_only:=d.thread_id is not null and d.fields->>'kind'='quote' and not (d.fields?'term') and d.question='Какой срок поставки? Если пока неизвестен, так и напишите.';
- if p_action='noterm' and term_only and d.state in ('ready','editing') then
-  d.question:=''; d.state:='ready'; p_action:='send';
- end if;
+ optional_lead:=d.thread_id is null and d.fields?&array['client_name','phone','brand','model','budget']
+  and trim(d.question)~*'^(какой|какая|какое|какую|уточните|укажите|назовите) (предпочтительный |предпочтительная |предпочтительное |желаемый |желаемая |максимальный )?(цвет|комплектаци[яю]|коробк[ау]( передач)?|кузов|поколение|привод|пробег)( машины| автомобиля)?( предпочитает клиент| предпочтителен| предпочтительна)?[?.! ]*$';
  if d.state not in ('ready','editing') then
   note:=case d.state when 'confirmed' then 'Уже подтверждено.' when 'cancelled' then 'Черновик уже отменён.' else 'Это прежний разбор. Откройте последнее сообщение бота.' end;
+ elsif p_action='skip' or (p_action='noterm' and term_only) then
+  if d.question='' then
+   note:='Уточнение уже завершено.';
+  elsif term_only or optional_lead then
+   update bot_readings set state='ready',paused=false,question='' where job_id=d.job_id returning * into d;
+   kb:=bot_read_card(d,concat_ws(E'\n\n',case when term_only then 'Срок пропущен. Проверьте вариант перед отправкой.' else 'Уточнение пропущено. Проверьте заявку.' end,
+    case when term_only then nullif(d.summary,'') end,bot_read_lines(d.fields)));
+  else
+   update bot_readings set paused=true where job_id=d.job_id;
+   kb:=bot_read_card(d,'Черновик сохранён. Когда появятся данные, пришлите их сюда.',false);
+  end if;
  elsif p_action='no' then
   update bot_readings set state='cancelled',jpeg=null where job_id=d.job_id;
   delete from bot_read_photos where root_job=d.root_job;
   note:='Черновик отменён.';
-  kb:=jsonb_build_object('reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text','В меню','callback_data','nav:home')))));
+  kb:=jsonb_build_object('reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(
+   jsonb_build_array(jsonb_build_object('text','Начать сначала','callback_data',case when d.thread_id is null then 'nav:new' else 'thread:'||d.thread_id end)),
+   jsonb_build_array(jsonb_build_object('text','В меню','callback_data','nav:home')))));
  elsif d.thread_id is not null and p_action='yes' and d.state='ready' and d.question !~ '[[:alpha:]]' then
   update bot_readings set question='' where job_id=d.job_id;
   note:='Черновик сохранён у вас. Передать его менеджеру?';
-  kb:=jsonb_build_object('reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text',case when bot_read_question(d) is not null then 'Отправить ответ менеджеру' else 'Передать обновление менеджеру' end,'callback_data','rdsend:'||d.revision),jsonb_build_object('text','Уточнить','callback_data','rdedit:'||d.revision)))));
+  kb:=jsonb_build_object('reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text',case when bot_read_question(d) is not null then 'Отправить ответ менеджеру' else 'Передать обновление менеджеру' end,'callback_data','rdsend:'||d.revision),jsonb_build_object('text','Отменить','callback_data','rdno:'||d.revision)))));
  elsif p_action='edit' or (p_action in ('yes','send') and d.question<>'') then
   update bot_readings set state='editing' where job_id=d.job_id;
-  note:=concat_ws(E'\n',nullif(d.fields->>'model',''),case when term_only then 'Ответьте на это сообщение, например «примерно месяц».' else coalesce(nullif(d.question,''),'Что уточнить в этом черновике?')||E'\nОтветьте на это сообщение.' end);
+  note:=concat_ws(E'\n',nullif(d.fields->>'model',''),'Смахните это сообщение для ответа.');
   kb:=jsonb_build_object('input_target',jsonb_build_object('kind','draft','revision',d.revision),'reply_markup',jsonb_build_object('force_reply',true,'input_field_placeholder','Уточнение к черновику'));
  elsif ((d.thread_id is null and p_action='yes') or (d.thread_id is not null and p_action='send')) and d.state='ready' and d.question='' then
   if d.thread_id is null then
@@ -281,6 +342,76 @@ end $$;
 revoke all on function public.bot_read_allowed(public.bot_readings),public.bot_read_start(bigint,bigint,uuid,boolean,boolean,jsonb,text),public.bot_read_claim(uuid),public.bot_read_audio_ref(bigint,uuid),public.bot_read_fields(boolean,jsonb),public.bot_read_lines(jsonb),public.bot_read_finish(bigint,uuid,text,jsonb,text),public.bot_read_decide(bigint,bigint,uuid,text) from public,anon,authenticated;
 grant execute on function public.bot_read_allowed(public.bot_readings),public.bot_read_start(bigint,bigint,uuid,boolean,boolean,jsonb,text),public.bot_read_claim(uuid),public.bot_read_audio_ref(bigint,uuid),public.bot_read_fields(boolean,jsonb),public.bot_read_lines(jsonb),public.bot_read_finish(bigint,uuid,text,jsonb,text),public.bot_read_decide(bigint,bigint,uuid,text) to service_role;
 
+-- One open cancellation per actor and draft. Keeping a draft consumes its confirmation token.
+create table if not exists public.bot_cancel_checks (
+ token uuid primary key default gen_random_uuid(), actor_id bigint not null references public.app_users(tg_id),
+ kind text not null check(kind in ('reading','intake','proposal')), draft uuid not null,
+ unique(actor_id,kind,draft)
+);
+alter table public.bot_cancel_checks enable row level security;
+revoke all on public.bot_cancel_checks from public,anon,authenticated;
+grant select,insert,delete on public.bot_cancel_checks to service_role;
+
+create or replace function public.bot_cancel_check(p_actor bigint,p_job bigint,p_kind text,p_ref uuid,p_action text)
+returns void language plpgsql security invoker set search_path=public,pg_temp as $$
+declare chk bot_cancel_checks; d bot_readings; original jsonb; out_body jsonb; prefix text; company uuid; thread uuid;
+ actor_role text; request uuid; proposal uuid; active_draft boolean; label text;
+begin
+ perform pg_advisory_xact_lock(p_actor);
+ select company_id,role into strict company,actor_role from app_users where tg_id=p_actor and active;
+ if not exists(select 1 from bot_jobs where id=p_job and actor_id=p_actor) then raise exception 'crm_forbidden'; end if;
+ if exists(select 1 from bot_outbox where dedupe_key in ('cancel-check:'||p_job,'reading:click:'||p_job,'intake:'||p_job)) then return; end if;
+ if p_action in ('keep','drop') then
+  delete from bot_cancel_checks where token=p_ref and actor_id=p_actor returning * into chk;
+  p_kind:=chk.kind; p_ref:=chk.draft;
+ elsif p_action<>'ask' then raise exception 'invalid_action';
+ end if;
+ case p_kind
+ when 'reading' then
+  select * into d from bot_readings where revision=p_ref and actor_id=p_actor;
+  active_draft:=d.state in ('ready','editing') and bot_read_allowed(d); thread:=d.thread_id;
+  if active_draft then company:=d.company_id; end if;
+  prefix:='rdno:';label:=case when thread is null then 'черновик заявки' else 'черновик для менеджера' end;
+ when 'intake' then
+  active_draft:=actor_role in ('manager','owner','admin') and exists(select 1 from bot_intakes where revision=p_ref and user_id=p_actor and company_id=company);
+  prefix:='leadno:';label:='создание заявки';
+ when 'proposal' then
+  select id,request_id into proposal,request from bot_proposals where id=p_ref and actor_id=p_actor and company_id=company and state='pending' and expires_at>now();
+  active_draft:=actor_role in ('manager','owner','admin') and proposal is not null;
+  if active_draft and request is not null then perform crm_request_detail(p_actor,request); end if;
+  prefix:='cancel:';label:='это действие';
+ else active_draft:=false;
+ end case;
+ if not coalesce(active_draft,false) then
+  out_body:=jsonb_build_object('text','Эта кнопка уже не действует. Откройте актуальный черновик.');
+ elsif p_action='ask' then
+  insert into bot_cancel_checks(actor_id,kind,draft) values(p_actor,p_kind,p_ref) on conflict do nothing;
+  select * into strict chk from bot_cancel_checks where actor_id=p_actor and kind=p_kind and draft=p_ref;
+  out_body:=jsonb_build_object('text','Точно отменить '||label||'?', 'reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(
+   jsonb_build_object('text','Оставить черновик','callback_data','keep:'||chk.token),
+   jsonb_build_object('text','Да, отменить','callback_data','drop:'||chk.token)))));
+ elsif p_action='keep' then
+  select body into original from bot_outbox where chat_id=p_actor and
+   body#>'{reply_markup,inline_keyboard}' @> jsonb_build_array(jsonb_build_array(jsonb_build_object('callback_data',prefix||p_ref)))
+   order by created_at desc,id limit 1;
+  if p_kind='reading' then
+   out_body:=bot_read_card(d,concat_ws(E'\n\n','Черновик сохранён.',case when d.thread_id is not null then nullif(d.summary,'') end,
+    nullif(bot_read_lines(d.fields),''),case when not d.paused then nullif(d.question,'') end));
+  else
+   out_body:=coalesce(original,jsonb_build_object('text','Черновик сохранён. Продолжите с предыдущей карточки.'));
+  end if;
+ else
+  if p_kind='reading' then perform bot_read_decide(p_actor,p_job,p_ref,'no'); return; end if;
+  if p_kind='intake' then perform bot_intake(p_actor,p_job,'cancel',jsonb_build_object('previous',p_ref)); return; end if;
+  perform bot_confirm(p_actor,p_ref,false);
+  out_body:=jsonb_build_object('text','Черновик отменён.');
+ end if;
+ insert into bot_outbox(chat_id,actor_id,scope_company_id,thread_id,request_id,proposal_id,dedupe_key,body)
+ values(p_actor,p_actor,company,thread,request,proposal,'cancel-check:'||p_job,out_body);
+end $$;
+revoke all on function public.bot_cancel_check(bigint,bigint,text,uuid,text) from public,anon,authenticated;
+grant execute on function public.bot_cancel_check(bigint,bigint,text,uuid,text) to service_role;
+
 create or replace function public.bot_read_retry(p_job bigint,p_lease uuid)
 returns boolean language plpgsql security invoker set search_path=public,pg_temp as $$
 declare d bot_readings;
@@ -293,7 +424,8 @@ begin
   values(d.actor_id,d.actor_id,d.company_id,d.thread_id,'reading:retry:'||p_job,jsonb_build_object('text','Сообщение принято. Пришлю разбор на проверку.')) on conflict do nothing;
   return true;
  end if;
- update bot_readings set state='editing',lease=null where job_id=p_job;
+ update bot_readings set state='editing',lease=null,paused=true,
+ question=coalesce(nullif(question,''),'Разбор пока не завершён.') where job_id=p_job;
  return false;
 end $$;
 revoke all on function public.bot_read_retry(bigint,uuid) from public,anon,authenticated;

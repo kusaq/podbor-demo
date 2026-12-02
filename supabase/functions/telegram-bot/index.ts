@@ -36,13 +36,15 @@ function context(a:any){
 async function notice(a:any,text:string,keyboard?:any,extra:any={}){
  const b=a.bound;
  const follow=b&&['request','dialog'].includes(b.kind)&&!keyboard;
- await queue(a.tg_id,{text:text.slice(0,4000),...(follow?{input_target:{...b,actions:false}}:{}),reply_markup:{inline_keyboard:keyboard||[[menuButton]]}},
+ if(follow && b.clarifying)text='Данных пока недостаточно. Можно вернуться к этому действию позже.';
+ await queue(a.tg_id,{text:follow?text.slice(0,3900)+'\n\n'+swipeHint:text.slice(0,4000),...(follow?{input_target:{...b,actions:false,clarifying:true}}:{reply_markup:{inline_keyboard:keyboard||[[menuButton]]}})},
    {actor_id:a.tg_id,scope_company_id:b?.company_id||a.company_id,request_id:b?.request_id||null,thread_id:b?.thread_id||null,...extra});
 }
+const swipeHint='Смахните это сообщение для ответа.';
 async function replyHelp(a:any){
  const supplier=a.role==='supplier';
  const buttons=supplier?[[button('Открыть запросы','nav:threads:0',true)]]:[[button('Мои заявки','nav:requests:0',true),button('Новая заявка','nav:new')],[button('Переписка','nav:threads:0')]];
- await notice(a,'Нажмите «Ответить» на нужном сообщении в Telegram или выберите действие кнопкой ниже.',buttons,globalScope);
+ await notice(a,'Найдите нужный вопрос или черновик и смахните его для ответа. На компьютере нажмите правой кнопкой и выберите «Ответить».',buttons,globalScope);
 }
 async function checkedTarget(a:any,row:any){
  // Older PDF deliveries recorded the request on the confirmed proposal.
@@ -97,7 +99,7 @@ async function resolveInput(a:any,m:any){
  return null;
 }
 async function promptInput(a:any,target:any,text:string,job:number){
- await queue(a.tg_id,{text,input_target:target,reply_markup:{force_reply:true,input_field_placeholder:target.kind==='photo'?'Прикрепите фотографии':'Ваш ответ'}},{actor_id:a.tg_id,scope_company_id:target.company_id||a.company_id,thread_id:target.thread_id||null,request_id:target.request_id||null,dedupe_key:'input:'+job});
+ await queue(a.tg_id,{text:text+'\n\n'+swipeHint,input_target:target,reply_markup:{force_reply:true,input_field_placeholder:target.kind==='photo'?'Прикрепите фотографии':'Ваш ответ'}},{actor_id:a.tg_id,scope_company_id:target.company_id||a.company_id,thread_id:target.thread_id||null,request_id:target.request_id||null,dedupe_key:'input:'+job});
 }
 const requestActions:Record<string,[string,string,string]>={
  edit:['Изменить заявку','update_request','Какие данные заявки изменить?'],
@@ -124,7 +126,7 @@ async function openReply(a:any,id:string,job:number,action?:string){
   title+='\n'+options.map((o:any,i:number)=>(i+1)+'. '+o.title).join('\n');
  }
  if(action)title+='\n'+requestActions[action][2];
- await promptInput(a,target,[title,'Ответьте на это сообщение текстом или голосовым.'].filter(Boolean).join('\n\n'),job);
+ await promptInput(a,target,title||'Пришлите текст или голосовое.',job);
 }
 function button(text:string,callback_data:string,primary=false){
  return {text,callback_data,...(primary?{style:'primary'}:{})};
@@ -249,7 +251,8 @@ async function readMessage(a:any,m:any,job:number,forceNew=false){
   const scheduled=await rpc('bot_read_retry',{p_job:job,p_lease:work.lease});
   if(!scheduled){
    const draft=await result(db.from('bot_readings').select('revision').eq('job_id',job).eq('actor_id',a.tg_id).maybeSingle());
-   await notice(a,'Не удалось разобрать сообщение. Нажмите «Уточнить» и пришлите текст ещё раз.',draft?[[button('Уточнить','rdedit:'+draft.revision),button('Отменить','rdno:'+draft.revision)]]:[[menuButton]]);
+   if(draft)await queue(a.tg_id,{text:'Не удалось разобрать сообщение. Черновик сохранён. Можно прислать уточнение позже.\n\n'+swipeHint,input_target:{kind:'draft',revision:draft.revision},reply_markup:{inline_keyboard:[[button('Отменить','rdno:'+draft.revision)]]}},{actor_id:a.tg_id,scope_company_id:a.bound.company_id||a.company_id,thread_id:thread,dedupe_key:'reading:error:'+job});
+   else await replyHelp(a);
   }
  }
  return true;
@@ -293,7 +296,8 @@ const ports:any={
  isTextCommandAvailable:!!AI,
  transcribeVoice:gigaChat ? async(fileId:string)=>gigaChat.transcribe(await telegramVoice(fileId)) : undefined,
  readMessage,resolveInput,replyHelp,openReply,
- startLead:async(a:any,job:number)=>promptInput(a,{kind:"new"},"Перешлите сообщение клиента или ответьте на это сообщение с пожеланиями к автомобилю.",job),
+ cancelCheck:(a:any,job:number,kind:string,id:string,action:string)=>rpc('bot_cancel_check',{p_actor:a.tg_id,p_job:job,p_kind:kind,p_ref:id,p_action:action}),
+ startLead:async(a:any,job:number)=>promptInput(a,{kind:"new"},"Перешлите сообщение клиента или опишите, какой автомобиль он ищет.",job),
  readDecision:async(a:any,job:number,revision:string,action:string)=>rpc('bot_read_decide',{p_actor:a.tg_id,p_job:job,p_revision:revision,p_action:action}),
  accessHelp:async(id:number)=>{await tg('sendMessage',{chat_id:id,text:'Для входа передайте администратору салона ваш Telegram ID: '+id+'. Когда доступ появится, нажмите /start.',reply_markup:{inline_keyboard:[[{text:'Скопировать мой ID',copy_text:{text:String(id)}}]]}});},
  requests:requestList,threads:threadList,notice,
@@ -336,8 +340,10 @@ const engine=new BotEngine(ports);
 function deliveryBody(row:any){
  const {section:eventSection,option,direct_reply,input_target,...body}=row.body;
  const q=row.dedupe_key?.startsWith('reply:'), dispatch=row.dedupe_key?.startsWith('dispatch:');
- if(q || dispatch || row.reminder==='supplier')return {...body,reply_markup:{inline_keyboard:[[button(q?'Ответить менеджеру':'Предложить вариант','write:'+row.id,true)],[button('К запросам','nav:threads:0')]]}};
- if(!input_target&&row.dedupe_key?.startsWith('intake:')&&messageTarget(row,false)?.kind==='intake')return {...body,reply_markup:{inline_keyboard:[...body.reply_markup.inline_keyboard,[button('Уточнить данные','write:'+row.id)]]}};
+ if(q)return {text:body.text+'\n\n'+swipeHint};
+ if(dispatch || row.reminder==='supplier')return {...body,reply_markup:{inline_keyboard:[[button('Предложить вариант','write:'+row.id,true)],[button('К запросам','nav:threads:0')]]}};
+ if(!input_target && messageTarget(row,false)?.kind==='intake')return {...body,text:body.text+'\n\n'+swipeHint};
+ if(input_target?.kind==='draft'||input_target?.clarifying)return body;
  if(input_target && !body.reply_markup?.force_reply){
    if(input_target.actions){
    const rows=[['edit','note'],['dispatch','option'],['offer']].map(group=>group.map(action=>button(requestActions[action][0],'act:'+action+':'+row.id)));
