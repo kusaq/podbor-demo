@@ -394,7 +394,7 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  assert.deepEqual(shared.map(r=>r.model).sort(),['Kia Rio','Kia Soul','Toyota Camry']);
  await managerPhone.goto(home);await managerPhone.locator('[data-a="tab"][data-v="feedback"]').click();
  await managerPhone.locator('[data-a="openClient"]').filter({hasText:'Из мини-приложения'}).click();await managerPhone.getByRole('button',{name:'Изменить статус'}).click();
- await managerPhone.locator('[data-a="stPick"][data-v="lost"]').click();
+ await managerPhone.getByLabel('Статус заявки',{exact:true}).selectOption('lost');
  assert.deepEqual(await managerPhone.locator('[data-a="stReason"]').allTextContents(),['Нет нужной комплектации','Другое']);
  await managerPhone.getByRole('button',{name:'Нет нужной комплектации',exact:true}).click();
  await managerPhone.locator('[data-a="stSave"]').click();await managerPhone.getByText('Статус сохранён в CRM',{exact:true}).waitFor();

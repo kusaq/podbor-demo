@@ -17,7 +17,9 @@ for(const tab of ['tol','price','time','rate','reasons','kp','team','api','log']
 const p=pr('p7');p.v=1;S.rule.medianEnabled=false;S.rule.marginEnabled=false;assert.equal(priceState('p7').k,'below');
 A.togglePriceRule('marginEnabled');assert.equal(S.rule.marginEnabled,true);assert(store.has('podbor-demo-settings-v3-1'));
 const saved=S.rule.marginEnabled; S.rule={median:5,margin:3};ctx.test.restoreDemoSettings();assert.equal(S.rule.marginEnabled,saved);
+assert(VIEWS.feedback().includes('Клиентов пока нет'));
 S.fName='Тест'; S.fPhone='89991234567'; S.fModel='Kia Test'; S.fBudget='4000000'; S.fConsent=true; A.leadCreate(); assert.equal(S.screen,'request'); assert(app.innerHTML.includes('Kia Test')); const key=S.requestKey; assert.equal(S.cls[key].phone,'79991234567');
+assert.equal((VIEWS.feedback().match(/data-a="openClient"/g)||[]).length,1);assert(VIEWS.feedback().includes('Kia Test'));
 S.fName='Дубль'; S.fPhone='+7 999 123 45 67'; S.fModel='Другая'; S.fBudget='3000000'; S.fConsent=true; A.leadCreate(); assert(S.toast.includes('уже есть'));
 A.openStatus(key); A.stPick('lost'); A.stReason('Другое'); A.stSave(); assert(S.toast.includes('комментарий'));
 S.draft.note='Причина'; A.stSave(); assert.equal(S.cls[key].status,'lost');

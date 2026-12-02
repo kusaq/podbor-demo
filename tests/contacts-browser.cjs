@@ -1,7 +1,7 @@
 const fs=require('fs'),path=require('path'),http=require('http'),os=require('os'),assert=require('assert'),{randomUUID}=require('crypto'),{chromium}=require('playwright');
 const root=process.env.PODBOR_SOURCE||path.resolve(__dirname,'..'),output=fs.mkdtempSync(path.join(os.tmpdir(),'podbor-crm-'));
 const users=new Map([
- ['100000001',{tg_id:100000001,name:'Администратор',role:'admin',active:true,company_id:'a',created_at:new Date().toISOString()}],
+ ['100000001',{tg_id:100000001,name:'Администратор',role:'admin',supplier_routing:true,active:true,company_id:'a',created_at:new Date().toISOString()}],
  ['100000002',{tg_id:100000002,name:'Первый менеджер',role:'manager',active:true,company_id:'a'}],
  ['100000003',{tg_id:100000003,name:'Второй менеджер',role:'manager',active:true,company_id:'a'}]
 ]);const sessions=new Map([['a'.repeat(64),'100000001'],['b'.repeat(64),'100000002'],['c'.repeat(64),'100000003']]);
@@ -37,6 +37,7 @@ async function setup(page,mode){
  }
  else if(b.action==='workspace.get')out={state:null,revision:0};
  else if(b.action==='workspace.save')out={revision:Number(p.revision)+1};
+ else if(b.action==='workflow.recipients')out={recipients:[{key:'test-supplier',name:'Поставщик для проверки'}]};
  else if(b.action==='crm.import')out={imported:0};
  else if(b.action==='crm.list'){
   let base=[...rows.values()].filter(r=>r.company_id===u.company_id&&(u.role!=='manager'||String(r.assigned_to)===String(u.tg_id))&&(p.archived?!!r.archived_at:!r.archived_at));const summary={total:base.length,search:base.filter(r=>r.status==='search').length,think:base.filter(r=>r.status==='think').length,lost:base.filter(r=>r.status==='lost').length,won:base.filter(r=>r.status==='won').length,unassigned:base.filter(r=>!r.assigned_to).length,overdue:base.filter(r=>r.next_contact_at&&new Date(r.next_contact_at)<new Date()&&['search','think'].includes(r.status)).length};
@@ -60,13 +61,99 @@ async function setup(page,mode){
 (async()=>{
  server=http.createServer((req,res)=>{let file=path.join(root,decodeURIComponent(req.url.split('?')[0]));if(req.url.split('?')[0]==='/')file=path.join(root,'index.html');if(!file.startsWith(root+'/')){res.writeHead(403).end();return}try{const bytes=fs.readFileSync(file);res.setHeader('Content-Type',({'.html':'text/html','.js':'application/javascript','.css':'text/css'})[path.extname(file)]||'application/octet-stream');res.end(bytes)}catch{res.writeHead(404).end()}});await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;
 
- browser=await chromium.launch({headless:true,executablePath:process.env.PODBOR_CHROMIUM});const page=await browser.newPage({viewport:{width:390,height:844}});await setup(page,'mobile');await page.addInitScript(()=>document.addEventListener('click',e=>{if(e.target.closest('a[href^="tel:"]'))e.preventDefault()},true));
+ browser=await chromium.launch({headless:true,executablePath:process.env.PODBOR_CHROMIUM});const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:'ru-RU'});await setup(page,'mobile');await page.addInitScript(()=>document.addEventListener('click',e=>{if(e.target.closest('a[href^="tel:"]'))e.preventDefault()},true));
+ if(!process.env.BASELINE){
+  await page.goto(url+'/');await page.locator('[data-a="viewCabinet"][data-v="owner"]').click();
+  await page.locator('[data-a="examples"][data-v="demo"]').click();await page.locator('[data-a="tab"][data-v="feedback"]').click();
+  await page.getByText('Клиентов пока нет',{exact:true}).waitFor();
+  assert.equal(await page.locator('[data-a="openClient"],[data-a="examples"]').count(),0);
+  assert.equal(await page.locator('#clientFilter option:checked').innerText(),'Все статусы · 0');
+ }
  const id=randomUUID();rows.set(id,{id,company_id:'a',client_name:'Клиент проверки',phone:'79991234567',model:'Toyota проверка',spec:'Белый, до 60000 км',budget:3500000,purchase_time:'В течение месяца',status:'search',reasons:[],version:1,assigned_to:'100000002',updated_at:new Date().toISOString()});activity.set(id,[{kind:'created',created_at:new Date().toISOString(),actor_name:'Менеджер',data:{status:'search'}}]);
  await page.goto(url+'/');await page.locator('[data-a="viewCabinet"][data-v="manager"]').click();await page.locator('[data-a="tab"][data-v="feedback"]').click();await page.locator('[data-a="'+(process.env.BASELINE?'openStatus':'openClient')+'"]').first().click();
  if(process.env.BASELINE){await page.screenshot({path:path.join(output,'before-client.png'),fullPage:true});console.log('BEFORE',output);return}
- await page.getByText('История клиента',{exact:true}).waitFor();await page.getByText('Создана заявка',{exact:true}).waitFor();await page.getByText('Белый, до 60000 км',{exact:true}).waitFor();await page.screenshot({path:path.join(output,'after-client.png'),fullPage:true});assert.equal(await page.locator('a[data-customer-call]').getAttribute('href'),'tel:+79991234567');
- await page.locator('a[data-customer-call]').click();await page.getByText('Как прошёл звонок?',{exact:true}).waitFor();await page.locator('[data-a="stSave"]').click();await page.getByRole('alert').getByText('Выберите результат звонка',{exact:true}).waitFor();assert.equal(activity.get(id).filter(a=>a.kind==='contact').length,0);
- await page.locator('[data-a="contactResult"][data-v="no_answer"]').click();await page.locator('#contactNote').fill('Перезвонить вечером');await page.locator('[data-a="stSave"]').click();await page.getByText('История клиента',{exact:true}).waitFor();await page.getByText('Разговоров пока не зафиксировано',{exact:true}).waitFor();assert.equal(activity.get(id).filter(a=>a.kind==='contact').length,1);
- await page.locator('a[data-customer-call]').click();await page.locator('[data-a="contactResult"][data-v="connected"]').click();await page.locator('#contactNote').fill('Согласовали комплектацию');await page.locator('#contactNext').fill('2026-12-01T10:30');await page.locator('[data-a="stPick"][data-v="won"]').click();page.failContact=true;await page.locator('[data-a="stSave"]').click();await page.getByRole('alert').waitFor();assert.equal(await page.locator('#contactNote').inputValue(),'Согласовали комплектацию');assert.equal(rows.get(id).status,'search');await page.screenshot({path:path.join(output,'after-result.png'),fullPage:true});await page.locator('[data-a="stSave"]').click();await page.getByText('История клиента',{exact:true}).waitFor();await page.getByText('В заявке отмечен статус «Заказ»',{exact:true}).waitFor();assert.equal(activity.get(id).filter(a=>a.kind==='contact').length,2);assert.equal(rows.get(id).next_contact_at,new Date('2026-12-01T10:30').toISOString());await page.screenshot({path:path.join(output,'after-summary.png'),fullPage:true});
- await page.getByText('История клиента',{exact:true}).scrollIntoViewIfNeeded();await page.screenshot({path:path.join(output,'after-history.png'),fullPage:true});await page.locator('[data-a="back"]').click();await page.locator('[data-a="openClient"]').first().click();await page.getByText('Разговор состоялся',{exact:true}).waitFor();await page.locator('a[data-customer-call]').click();await page.getByText('Как прошёл звонок?',{exact:true}).waitFor();await page.locator('[data-a="back"]').click();await page.getByText('История клиента',{exact:true}).waitFor();assert.equal(activity.get(id).filter(a=>a.kind==='contact').length,2);assert.deepEqual(errors,[]);console.log('PASS client history, request info, dial prompt, explicit result, no-answer semantics, failed save recovery and reload');console.log('AFTER',output);
+ const back=()=>page.getByRole('button',{name:'Назад',exact:true}).click();
+ const history=()=>page.getByRole('button',{name:'История клиента',exact:true}).click();
+ async function fit(width,height){
+  await page.setViewportSize({width,height});
+  const overflow=await page.locator('.scroll,dialog[open]').evaluateAll(els=>els.flatMap(el=>
+   [...el.querySelectorAll('button,a,input,select,textarea,section,fieldset,dd,strong'),el].filter(n=>{
+    const box=n.getBoundingClientRect();return box.width>0&&(box.left<-.5||box.right>innerWidth+.5||n.scrollWidth>n.clientWidth+1&&n.matches('.scroll,dialog'));
+   }).map(n=>n.id||n.className||n.tagName)));
+  assert.deepEqual(overflow,[],width+'px');
+ }
+ await page.getByRole('button',{name:'История клиента',exact:true}).waitFor();
+ assert.equal(await page.getByText('Создана заявка',{exact:true}).count(),0);
+ await fit(320,568);await fit(390,844);await fit(430,932);
+ await page.screenshot({path:path.join(output,'after-client.png')});
+ await page.getByRole('button',{name:/Заявка клиента/}).click();
+ await page.getByText('Белый, до 60000 км',{exact:true}).waitFor();
+ await page.getByText('Анкета клиента',{exact:true}).click();await page.getByText('В течение месяца',{exact:true}).waitFor();await fit(320,568);await back();
+ await history();await page.getByText('Создана заявка',{exact:true}).waitFor();await back();
+ assert.equal(await page.locator('a[data-customer-call]').getAttribute('href'),'tel:+79991234567');
+ await page.locator('a[data-customer-call]').click();
+ await page.getByRole('button',{name:'Сохранить результат звонка'}).click();
+ await page.getByRole('alert').filter({hasText:'Выберите результат звонка'}).waitFor();
+ assert.equal(activity.get(id).filter(a=>a.kind==='contact').length,0);
+ await page.getByLabel('Как прошёл звонок?').selectOption('no_answer');
+ await page.locator('#contactNote').fill('Перезвонить вечером');await fit(320,350);
+ await page.locator('[data-a="stSave"]').click();
+ await page.getByText('Разговоров пока не зафиксировано',{exact:true}).waitFor();
+ assert.equal(activity.get(id).filter(a=>a.kind==='contact').length,1);
+ await page.locator('a[data-customer-call]').click();
+ await page.getByLabel('Как прошёл звонок?').selectOption('connected');
+ await page.locator('#contactNote').fill('Согласовали комплектацию');
+ await page.locator('#contactNext').fill('2026-12-01T10:30');await page.locator('#clientStatus').selectOption('won');
+ page.failContact=true;await page.locator('[data-a="stSave"]').click();await page.getByRole('alert').waitFor();
+ assert.equal(await page.locator('#contactNote').inputValue(),'Согласовали комплектацию');assert.equal(rows.get(id).status,'search');
+ await fit(390,844);await page.screenshot({path:path.join(output,'after-result.png')});
+ await page.locator('[data-a="stSave"]').click();await page.getByRole('button',{name:'Открыть заказ'}).waitFor();
+ assert.equal(activity.get(id).filter(a=>a.kind==='contact').length,2);
+ assert.equal(rows.get(id).next_contact_at,new Date('2026-12-01T10:30').toISOString());
+ await page.getByText('Согласовали комплектацию',{exact:true}).waitFor();await history();
+ await page.getByText('Разговор состоялся',{exact:true}).waitFor();await page.getByText('Перезвонить вечером',{exact:true}).waitFor();
+ await page.screenshot({path:path.join(output,'after-history.png')});await back();await back();
+ const query=page.getByRole('searchbox',{name:'Найти клиента'});
+ await query.fill('неизвестный');await page.getByText('Клиентов с такими параметрами нет').waitFor();
+ await query.fill('8 (999) 123-45-67');await page.locator('#clientFilter').selectOption('won');
+ await page.locator('.client-call').click();await page.locator('#contactResult').waitFor();
+ assert.equal(await page.locator('#contactNext').inputValue(),'2026-12-01T10:30');
+ await back();await back();assert.equal(await query.inputValue(),'8 (999) 123-45-67');
+ assert.equal(await page.locator('#clientFilter').inputValue(),'won');assert.equal(activity.get(id).filter(a=>a.kind==='contact').length,2);
+ await query.fill('');await page.locator('#clientFilter').selectOption('all');
+ await page.getByRole('button',{name:'Новая заявка'}).click();
+ await page.locator('[data-a=leadCreate]').click();await page.getByRole('alert').filter({hasText:'Укажите имя клиента'}).waitFor();
+ assert.equal(await page.locator('#fn').evaluate(n=>n===document.activeElement),true);
+ const longName='Александра '+'Оченьдлиннаяфамилия'.repeat(4);
+ await page.locator('#fn').fill(longName);await page.locator('#fn').press('Enter');
+ assert.equal(await page.locator('#fp').evaluate(n=>n===document.activeElement),true);
+ await page.locator('#fp').fill('89991110002');
+ await page.locator('[data-vehicle-field=fm]').click();
+ const catalog=page.locator('.vehicle-dialog');
+ await catalog.locator('select[name=country]').selectOption('Япония');await catalog.locator('select[name=make]').selectOption('Toyota');
+ await fit(320,568);await catalog.getByRole('button',{name:'Toyota Camry Япония',exact:true}).click();
+ await page.locator('#fb').fill('3500000');await page.locator('[data-a=leadDetails]').click();
+ await page.locator('#fspec').fill('Пожелание'.repeat(55));await page.locator('[data-a=anketa]').click();
+ await page.getByLabel('Способ оплаты').selectOption('credit');await page.locator('#legal').selectOption('person');
+ await fit(320,350);await fit(390,844);
+ await page.locator('#leadForm').evaluate(el=>el.scrollTop=0);await page.screenshot({path:path.join(output,'after-form.png')});
+ await page.locator('#fConsent').check();await page.locator('[data-a=leadCreate]').click();
+ const recipients=page.locator('dialog.route-dialog');
+ await recipients.getByLabel('Поставщик для проверки').waitFor();await recipients.locator('summary').click();
+ await fit(320,350);await recipients.getByRole('button',{name:'Отмена'}).click();
+ assert.equal(await page.locator('#fn').inputValue(),longName);
+ await page.locator('[data-a=leadCreate]').click();await recipients.getByRole('button',{name:'Создать заявку и отправить · 1'}).click();
+ await page.getByRole('heading',{name:longName,exact:true}).waitFor();await fit(320,568);
+ await page.getByRole('button',{name:/Заявка клиента/}).click();await page.getByText('Анкета клиента',{exact:true}).click();await page.getByText('Кредит',{exact:true}).waitFor();
+ await fit(320,568);await back();await back();await fit(320,568);
+ await page.getByText(longName,{exact:true}).waitFor();await page.screenshot({path:path.join(output,'after-list.png')});
+ // Search and call a record outside the initially loaded CRM page.
+ for(let i=0;i<101;i++){
+  const extra={...rows.get(id),id:randomUUID(),client_name:'Клиент страницы '+i,phone:String(79990000000+i),status:'search'};
+  rows.set(extra.id,extra);activity.set(extra.id,[]);
+ }
+ await page.reload();await page.locator('[data-a="viewCabinet"][data-v="manager"]').click();await page.locator('[data-a="tab"][data-v="feedback"]').click();
+ await query.fill('Клиент страницы 100');await page.locator('.client-call').click();await page.locator('#contactResult').waitFor();
+ await back();await history();await page.getByText('История пока пуста',{exact:true}).waitFor();
+ assert.deepEqual(errors,[]);console.log('PASS mobile client list, form, catalog, request, contact history, retry, cancellation and narrow viewports');console.log('AFTER',output);
 })().catch(e=>{console.error(e.stack);process.exitCode=1}).finally(async()=>{if(browser)await browser.close();if(server)server.close()});
