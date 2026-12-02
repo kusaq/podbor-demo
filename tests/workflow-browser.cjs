@@ -187,7 +187,7 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
 
  const jpeg=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=320;canvas.height=160;const g=canvas.getContext('2d');g.fillStyle='#eee';g.fillRect(0,0,320,160);g.fillStyle='#225';g.font='20px sans-serif';g.fillText('Тестовое фото · Camry',30,86);return canvas.toDataURL('image/jpeg').split(',')[1];});
  bot.photo(Buffer.from(jpeg,'base64'));
- await bot.send(supplier,{reply_to_message:{message_id:original.message_id},caption:'Год: 2022\nПробег: 38000 км\nЦена: 1800000 JPY\nПоколение: XV70\nДоставка: 50000 RUB\nСрок: 45 дней',photo:[{width:320,height:160,file_size:Buffer.from(jpeg,'base64').length,file_id:'car'}]});
+ await bot.send(supplier,{reply_to_message:{message_id:original.message_id},caption:'Год: 2022\nПробег: 38000 км\nЦена: 1800000 JPY\nПоколение: XV70\nДоставка: 50000 RUB\nТаможня: 80000 RUB\nУтильсбор: 0 RUB\nКуда: Казань\nСрок: 45 дней',photo:[{width:320,height:160,file_size:Buffer.from(jpeg,'base64').length,file_id:'car'}]});
  assert.equal(dbRead("select to_jsonb(count(*)) from bot_messages where thread_id=:'tid' and actor_id=:'supplier'",{tid,supplier}),0);
  await bot.click(supplier,keys(last(supplier)).find(b=>b.text==='Передать обновление менеджеру').callback_data);
  await managerPhone.locator('[data-a="back"]').first().click();await managerPhone.getByText('Ответили 1 из 1',{exact:true}).waitFor();await managerPhone.getByRole('button',{name:'Посмотреть ответы'}).click();await managerPhone.locator('.wf-inbox [data-flow="use"]').waitFor();await shot(managerPhone,'request-reply.png');
@@ -256,7 +256,7 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  async function openSources(){if(!await sourcePanel.evaluate(e=>e.open))await sourcePanel.locator(':scope > summary').click();}
  await openSources();assert.equal(await sourcePanel.getByText('Источник не подключён',{exact:true}).count(),1);await sourcePanel.getByText('Автопоиск выключен салоном',{exact:true}).waitFor();
  const listing='https://auto.ru/cars/used/sale/toyota/camry/1132958207-3e2ca6e3/';
- await sourcePanel.locator('[data-wf="listingUrl"]').fill(listing);await sourcePanel.locator('[data-wf="listingTitle"]').fill('Camry в Москве');await sourcePanel.locator('[data-wf="listingPrice"]').fill('2450000');await sourcePanel.locator('[data-wf=listingMode]').selectOption('turnkey');await sourcePanel.getByText('Характеристики объявления').click();await sourcePanel.locator('[data-wf=listing_generation]').fill('XV50');await sourcePanel.locator('[data-wf=listing_year]').fill('2017');await sourcePanel.getByRole('button',{name:'Сохранить объявление'}).click();
+ await sourcePanel.locator('[data-wf="listingUrl"]').fill(listing);await sourcePanel.locator('[data-wf="listingTitle"]').fill('Camry в Москве');await sourcePanel.locator('[data-wf="listingPrice"]').fill('2450000');await sourcePanel.getByText('Характеристики объявления').click();await sourcePanel.locator('[data-wf=listing_generation]').fill('XV50');await sourcePanel.locator('[data-wf=listing_year]').fill('2017');await sourcePanel.getByRole('button',{name:'Сохранить объявление'}).click();
  await managerDesk.locator('[data-flow="source"][data-value="manual:0"]').waitFor({state:'attached'});await openSources();await shot(managerDesk,'manager-sources.png');
  await managerPhone.goto(home);await managerPhone.locator('[data-a="tab"][data-v="calls"]').click();
  await managerPhone.locator('[data-a="callGroup"][data-v="local-crm-'+rid+'"]').click();
@@ -279,7 +279,7 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  const filters=managerDesk.locator('#wf-filters');await filters.locator('[data-lot-filter=year_from]').fill('2020');await filters.getByRole('button',{name:'Применить фильтры'}).click();
  await managerDesk.getByText('Фильтры сохранены',{exact:true}).waitFor();await managerDesk.locator('#lot-comparison summary').click();
  assert.equal(await managerDesk.locator('.lot-compare:visible').count(),1);await managerDesk.locator('[data-show-outside]').check();await managerDesk.getByText('Другое поколение',{exact:true}).waitFor();await shot(managerDesk,'compare.png');
- assert.equal(dbRead("select to_jsonb(total_cost) from request_options where request_id=:'rid' and input->>'quote_mode'='turnkey';",{rid}),2400000);
+ assert.equal(dbRead("select to_jsonb(total_cost) from request_options where request_id=:'rid' and input->>'purchase'='2400000';",{rid}),2400000);
  await managerPhone.goto(home+'?request='+rid);await managerPhone.locator('[data-domain-select]').nth(1).waitFor();
  for(const box of await managerPhone.locator('[data-domain-select]').all())await box.check();
  await managerPhone.locator('[data-domain="offer"]').click();
@@ -383,7 +383,7 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  const roverThread=dbRead("insert into bot_threads(company_id,request_id,supplier_id) values(:'company',:'roverId',:'supplier') returning to_jsonb(id);",{company,roverId,supplier});
  await bot.click(supplier,'thread:'+roverThread);
  const roverDialog=last(supplier);
- const roverQuote='Год: 2025\nПробег: 350 км\nЦвет: Серый\nПод ключ: 17000000 RUB\nДоставка: 400000 RUB\nПошлина: 3500000 RUB\nУтильсбор: 3500000 RUB';
+ const roverQuote='Год: 2025\nПробег: 350 км\nЦвет: Серый\nЦена авто: 17000000 RUB\nКуда: Казань\nДоставка: 400000 RUB\nПошлина: 3500000 RUB\nУтильсбор: 3500000 RUB';
  const roverMessages=()=>dbRead("select coalesce(jsonb_agg(parsed order by created_at),'[]') from bot_messages where thread_id=:'roverThread' and actor_id=:'supplier'",{roverThread,supplier});
  await bot.send(supplier,{reply_to_message:{message_id:roverDialog.message_id},text:roverQuote});
  const missingTerm=last(supplier);
@@ -399,26 +399,27 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  const sendQuote=keys(finalQuote).find(b=>b.text==='Передать обновление менеджеру');
  await bot.click(supplier,sendQuote.callback_data);await bot.click(supplier,sendQuote.callback_data);
  const [savedQuote]=roverMessages();assert.equal(roverMessages().length,1);
- assert.deepEqual(savedQuote,{kind:'quote',model:'Range Rover',years:'2025',mileage:350,color:'Серый',purchase:17000000,currency:'RUB',quote_mode:'turnkey',logistics:400000,duty:3500000,recycling:3500000,term:'примерно месяц',input_kind:'text'});
+ assert.deepEqual(savedQuote,{kind:'quote',model:'Range Rover',years:'2025',mileage:350,color:'Серый',purchase:17000000,currency:'RUB',delivery_to:'Казань',logistics:400000,duty:3500000,recycling:3500000,term:'примерно месяц',input_kind:'text'});
  await bot.send(supplier,{reply_to_message:{message_id:roverDialog.message_id},text:roverQuote});
  const skipCurrent=keys(last(supplier)).find(b=>b.text==='Пропустить');
  await bot.click(supplier,skipCurrent.callback_data);const skipped=last(supplier);assert.match(skipped.text,/Срок пропущен/);
  assert.equal(roverMessages().length,1);await bot.click(supplier,skipCurrent.callback_data);assert.equal(roverMessages().length,1);
  await bot.click(supplier,keys(skipped).find(b=>b.text==='Передать обновление менеджеру').callback_data);
  assert.equal(roverMessages().length,2);assert.equal(roverMessages()[1].term,undefined);
- // Persist the damaged state produced by the previous version, then resume it
- // through the normal Telegram entry point. The original revision still exists.
- await bot.send(supplier,{reply_to_message:{message_id:roverDialog.message_id},text:roverQuote});
- await bot.send(supplier,{reply_to_message:{message_id:last(supplier).message_id},text:'Гдето месяц'});
- const damaged=last(supplier),revision=keys(damaged).find(b=>b.callback_data.startsWith('rdno:')).callback_data.slice(5);
- sql("update bot_readings set fields=fields-array['term','logistics','duty','recycling'],question='Какой срок поставки? Если пока неизвестен, так и напишите.' where actor_id=:'supplier' and thread_id=:'roverThread' and revision=:'revision'",{supplier,roverThread,revision});
- await bot.send(supplier,{reply_to_message:{message_id:damaged.message_id},text:'гдето месяц'});
- await bot.click(supplier,keys(last(supplier)).find(b=>b.text==='Передать обновление менеджеру').callback_data);
- assert.deepEqual(roverMessages()[2],savedQuote);
+ // A price alone cannot be sent. Complete just the missing costs by replying to the same draft.
+ await bot.send(supplier,{reply_to_message:{message_id:roverDialog.message_id},text:'Цена авто: 9500 USD'});
+ const incomplete=last(supplier);assert.match(incomplete.text,/утильсбор.*таможенные.*стоимость доставки.*пункт доставки/s);
+ assert(!keys(incomplete).some(b=>b.callback_data.startsWith('rdsend:')));
+ await bot.click(supplier,keys(incomplete).find(b=>b.text==='Пропустить').callback_data);
+ assert.equal(roverMessages().length,2);
+ await bot.send(supplier,{reply_to_message:{message_id:last(supplier).message_id},text:'Доставка: 60000 RUB\nПошлина: 40000 RUB\nУтильсбор: 0 RUB\nКуда: Омск\nСрок: 15 дней'});
+ const completed=last(supplier);assert.match(completed.text,/Омск/);assert.match(completed.text,/9.500 USD/);
+ await bot.click(supplier,keys(completed).find(b=>b.callback_data.startsWith('rdsend:')).callback_data);
+ assert.equal(roverMessages()[2].delivery_to,'Омск');assert.equal(roverMessages()[2].recycling,0);
  // The reader can rephrase a question on every attempt. Keep the financial gate closed,
  // keep the same card after a second unsuccessful reply, and accept a later explicit answer.
  await bot.send(supplier,{reply_to_message:{message_id:roverDialog.message_id},text:'Цена в долларах, курс уточняется'});
- const priceFields={kind:'quote',purchase:9500,currency:'USD',model:'Range Rover'};
+ const priceFields={kind:'quote',purchase:9500,currency:'USD',model:'Range Rover',delivery_to:'Казань',duty:0,recycling:0,logistics:40000};
  async function readerResult(summary,question,fields=priceFields){
   const task=rpc('bot_read_claim',{p_company:company});assert(task?.lease);
   rpc('bot_read_finish',{p_job:task.job_id,p_lease:task.lease,p_summary:summary,p_fields:fields,p_question:question});
@@ -438,8 +439,8 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  await bot.click(supplier,keys(unchanged).find(b=>b.text==='Пропустить').callback_data);
  const parked=last(supplier);assert.match(parked.text,/Черновик сохранён/);
  assert.deepEqual(keys(parked).map(b=>b.text),['Отменить']);assert.equal(roverMessages().length,privateCount);
- await bot.send(supplier,{reply_to_message:{message_id:parked.message_id},text:'Итого под ключ 9500000 RUB, в наличии'});
- const fixedPrice=await readerResult('Итого 9 500 000 рублей под ключ, в наличии.','',{...priceFields,currency:'RUB',purchase:9500000,quote_mode:'turnkey',term:'в наличии'});
+ await bot.send(supplier,{reply_to_message:{message_id:parked.message_id},text:'Цена авто 9500000 RUB, в наличии'});
+ const fixedPrice=await readerResult('Итого 9 500 000 рублей за автомобиль, в наличии.','',{...priceFields,currency:'RUB',purchase:9500000,delivery_to:'Казань',term:'в наличии'});
  assert.match(fixedPrice.text,/9.500.000 RUB/);assert.equal(roverMessages().length,privateCount);
  await bot.click(supplier,keys(fixedPrice).find(b=>b.text==='Передать обновление менеджеру').callback_data);
  assert.equal(roverMessages().length,privateCount+1);assert.equal(roverMessages().at(-1).purchase,9500000);

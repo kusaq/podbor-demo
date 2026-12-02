@@ -104,8 +104,8 @@ create or replace function public.workflow_market_calls() returns trigger
 language plpgsql security invoker set search_path=public,pg_temp as $$
 begin
  insert into request_listings(request_id,url,title,purchase,currency,term,vehicle,phone,quote_mode)
- select distinct on (v->>'link') new.request_id,v->>'link',v->>'title',(v->>'purchase')::numeric,coalesce(v->>'currency','RUB'),
-  coalesce(v->>'term',''),coalesce(v->'vehicle','{}'),coalesce(v->>'phone',''),coalesce(v->>'quote_mode','itemized')
+ select distinct on (v->>'link') new.request_id,v->>'link',v->>'title',case when v->>'quote_mode'='turnkey' then null else (v->>'purchase')::numeric end,coalesce(v->>'currency','RUB'),
+  coalesce(v->>'term',''),coalesce(v->'vehicle','{}'),coalesce(v->>'phone',''),'itemized'
  from jsonb_array_elements(new.results) v where v->>'link' ~ '^https://[^[:space:]]+$'
  on conflict(request_id,url) do nothing;
  return new;
@@ -318,7 +318,8 @@ begin
    'Комплектация: '||nullif(p_trim,''),
    'Кузов: '||(filter_data->>'body'),'Коробка: '||(filter_data->>'gearbox'),'Топливо: '||(filter_data->>'fuel'),'Привод: '||(filter_data->>'drive'),
    'Год от: '||(filter_data->>'year_from'),'Год до: '||(filter_data->>'year_to'),'Пробег от, км: '||(filter_data->>'mileage_from'),'Пробег до, км: '||(filter_data->>'mileage_to'),
-   E'\n'||(select operations->>'supplier_instruction' from app_companies where id=r.company_id));
+   E'\nУкажите цену только машины в исходной валюте или ориентир в рублях, затем отдельно утильсбор, таможенные платежи, стоимость доставки в рублях и пункт доставки. Если расхода нет, укажите 0.',
+   (select operations->>'supplier_instruction' from app_companies where id=r.company_id));
   insert into bot_messages(thread_id,actor_id,sanitized_text) values(t.id,p_actor,body) returning id into mid;
   insert into bot_outbox(chat_id,actor_id,thread_id,message_id,dedupe_key,body) values(supplier,p_actor,t.id,mid,'dispatch:'||t.id,
    jsonb_build_object('text',body,'reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Ответить по машине','style','primary','callback_data','thread:'||t.id))))));
@@ -351,6 +352,20 @@ begin
  return jsonb_build_object('request',r,'queued',n);
 end $$;
 
+-- A missing field stays unknown. An explicitly quoted zero is a valid charge.
+create or replace function public.supplier_quote_missing(f jsonb)
+returns text language sql immutable security invoker set search_path=public,pg_temp as $$
+ select string_agg(label,', ' order by pos) from (values
+ (1,'цену только автомобиля и валюту',coalesce(f->>'quote_mode','')='turnkey' or jsonb_typeof(f->'purchase') is distinct from 'number' or coalesce((f->>'purchase')::numeric,0)<=0 or coalesce(f->>'currency','') not in ('RUB','USD','EUR','CNY','JPY')),
+ (2,'утильсбор в рублях',jsonb_typeof(f->'recycling') is distinct from 'number'),
+ (3,'таможенные платежи в рублях',jsonb_typeof(f->'duty') is distinct from 'number'),
+ (4,'стоимость доставки в рублях',jsonb_typeof(f->'logistics') is distinct from 'number'),
+ (5,'пункт доставки',nullif(trim(f->>'delivery_to'),'') is null)
+ ) required(pos,label,missing) where missing
+$$;
+revoke all on function public.supplier_quote_missing(jsonb) from public,anon,authenticated;
+grant execute on function public.supplier_quote_missing(jsonb) to service_role;
+
 create or replace function public.workflow_receive(p_actor bigint,p_thread uuid,p_job bigint,p_album text,p_text text,p_parsed jsonb,p_jpeg text)
 returns jsonb language plpgsql security invoker set search_path=public,pg_temp as $$
 declare t bot_threads; m bot_messages; manager bigint; group_key text:=nullif(p_album,''); inbound jsonb; prior bot_messages; q record; car_name text;
@@ -365,6 +380,7 @@ begin
    where ref.actor_id=p_actor and ref.telegram_id=(inbound->'reply_to_message'->>'message_id')::bigint and bm.thread_id=t.id;
   if prior.sanitized_text='' and prior.option_id is null then group_key:=prior.album; end if;
  end if;
+ if p_parsed->>'kind'='quote' and supplier_quote_missing(p_parsed) is not null then raise exception 'supplier_quote_incomplete'; end if;
  if length(p_text)>4000 or length(group_key)>100 then raise exception 'backend_bad_data'; end if;
  select * into m from bot_messages where actor_id=p_actor and (job_id=p_job or album=group_key) for update;
  if found and m.thread_id<>p_thread then raise exception 'crm_conflict'; end if;
@@ -560,6 +576,7 @@ begin
  if r.archived_at is not null or r.status not in ('search','think') then raise exception 'backend_closed'; end if;
  if p_action='dispatch' then return jsonb_build_object('queued',workflow_dispatch_selected(p_actor,r.id,p->>'brand',coalesce(p->>'color',''),coalesce(p->>'trim',''),p->'recipients',p->'filters')); end if;
  if p_action='listing.save' then
+  if coalesce(p->>'quote_mode','itemized')<>'itemized' then raise exception 'backend_bad_data'; end if;
   insert into request_listings(request_id,url,title,purchase,term,currency,vehicle,phone,quote_mode)
    values(r.id,p->>'url',trim(p->>'title'),nullif(p->>'purchase','')::numeric,coalesce(p->>'term',''),
     coalesce(p->>'currency','RUB'),coalesce(p->'vehicle','{}'),coalesce(p->>'phone',''),coalesce(p->>'quote_mode','itemized'))
@@ -627,7 +644,8 @@ begin
     option_id:=(result->>'id')::uuid;
    else
     if cardinality(supplier_ids)>0 then raise exception 'crm_not_found'; end if;
-    result:=crm_backend(p_actor,'option.save',(p->'option')||jsonb_build_object('request_id',r.id));
+    if supplier_quote_missing((p#>'{option,input}')||jsonb_build_object('currency',p#>>'{option,currency}')) is not null then raise exception 'supplier_quote_incomplete'; end if;
+  result:=crm_backend(p_actor,'option.save',(p->'option')||jsonb_build_object('request_id',r.id));
     option_id:=(result->'option'->>'id')::uuid;
    end if;
    update request_options set photo_ids=photos where id=option_id and request_id=r.id;
@@ -648,6 +666,7 @@ begin
   foreach photo in array photos loop
    if not exists(select 1 from supplier_photos f join bot_messages bm on bm.id=f.message_id where f.id=photo and bm.thread_id=t.id) then raise exception 'crm_not_found'; end if;
   end loop;
+  if supplier_quote_missing((p#>'{option,input}')||jsonb_build_object('currency',p#>>'{option,currency}')) is not null then raise exception 'supplier_quote_incomplete'; end if;
   result:=crm_backend(p_actor,'option.save',(p->'option')||
    jsonb_build_object('request_id',r.id,'source_name','Запрос '||t.code));
   update request_options set photo_ids=photos,calculation=case when m.option_id is not null then calculation else calculation||jsonb_build_object('supplier_thread',t.id,'terms_revision',coalesce(terms.revision,0),'supplier_fees',terms.fees) end

@@ -44,7 +44,7 @@ begin
  assert exists(select 1 from crm_requests where company_id=co and client_name='Иван' and budget=3500000 and spec like '%Без дизеля%');
  perform bot_read_start(84532,87107,th,false,false,'{}',null);
  item:=bot_read_claim(co);assert item->>'task'='supplier';
- fields:='{"kind":"quote","purchase":2450000,"currency":"RUB","logistics":50000}';
+ fields:='{"kind":"quote","purchase":2450000,"currency":"RUB","logistics":50000,"duty":0,"recycling":0,"delivery_to":"Казань"}';
  old:=bot_read_finish(87107,(item->>'lease')::uuid,'Цена 2450000 рублей, доставка отдельно.',fields);
  assert (select body->>'text' from bot_outbox where chat_id=84532 and dedupe_key='reading:preview:87107') like '%Расшифровка%доставка отдельно%';
  assert not exists(select 1 from bot_messages where thread_id=th and actor_id=84532);

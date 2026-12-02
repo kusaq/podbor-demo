@@ -74,7 +74,7 @@ const leadFacts = {
 const supplierFacts = {
   ...car, kind: category('quote', 'clarification', 'unavailable', 'unintelligible'),
   purchase: { type: 'number', description: 'Цена автомобиля у поставщика в названной валюте. Только число.' },
-  currency: { ...category('RUB', 'JPY', 'CNY', 'USD', 'EUR'), description: 'Обязательно для quote. Валюта, указанная рядом с ценой. Рубли или ₽ записываются как RUB.' }, quote_mode: category('itemized', 'turnkey'),
+  currency: { ...category('RUB', 'JPY', 'CNY', 'USD', 'EUR'), description: 'Обязательно для quote. Валюта, указанная рядом с ценой. Рубли или ₽ записываются как RUB.' }, delivery_to: {type:'string',description:'Названный пункт назначения доставки: город, порт или терминал. Без адреса и контактов.'},
   logistics: { type: 'number', description: 'Отдельно указанная стоимость доставки в рублях. Только число.' },
   duty: number, recycling: number, documents: number, commission: number, term: string,
   body: string, gearbox: string, fuel: string, drive: string,

@@ -231,13 +231,13 @@ async function readMessage(a:any,m:any,job:number,forceNew=false){
  if(!work.lease)return true;
  const input={task:lead?'lead':'supplier',source:work.source,corrections:work.additions,previous:work.previous,previous_summary:work.summary,draft_question:work.draft_question,question:work.question};
  try{
-  const termUpdate=termReply && applyDeliveryTerm(input,text,work.term_history);
+  const termUpdate=termReply && applyDeliveryTerm(input,text);
   let answer;
   if(termUpdate){
    answer=termUpdate;
-  }else if(prepared&&!work.additions){
+  }else if(prepared){
    const f=prepared.parsed||{};
-   answer={summary:prepared.text,fields:f.purchase?{...f,kind:'quote'}:{kind:'unavailable'}};
+   answer={summary:prepared.text,fields:Object.keys(f).length?{...f,kind:'quote'}:{kind:'unavailable'}};
   }else if(fallback){
    const addition=text.replace(command,'');
    const parsed=intakeFields(addition,meta,work.previous);

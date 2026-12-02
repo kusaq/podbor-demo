@@ -154,11 +154,11 @@ begin
   elsif (select count(*) from public.request_options where request_id=r.id)>=100 then raise exception 'backend_limit'; end if;
   if coalesce(p->>'scenario','') not in ('rf','import') or length(coalesce(trim(p->>'title'),'')) not between 1 and 200 then raise exception 'backend_bad_data'; end if;
   inp:=p->'input'; if jsonb_typeof(inp)<>'object' then raise exception 'backend_bad_data'; end if;
-  if coalesce(inp->>'quote_mode','itemized') not in ('itemized','turnkey') or jsonb_typeof(coalesce(inp->'vehicle','{}'))<>'object' or length(coalesce(inp->'vehicle','{}')::text)>1600 then raise exception 'backend_bad_data'; end if;
+  if coalesce(inp->>'quote_mode','itemized')<>'itemized' or length(coalesce(inp->>'delivery_to',''))>160 or jsonb_typeof(coalesce(inp->'vehicle','{}'))<>'object' or length(coalesce(inp->'vehicle','{}')::text)>1600 then raise exception 'backend_bad_data'; end if;
   foreach item in array array['purchase','logistics','duty','recycling','documents','commission'] loop n:=coalesce((inp->>item)::numeric,0); if n<0 or n>100000000000 or n='NaN'::numeric then raise exception 'backend_bad_data'; end if; end loop;
   purchase:=(inp->>'purchase')::numeric; if purchase is null or purchase<=0 then raise exception 'backend_bad_data'; end if;
   applied_rule:=s.exchange-'fixed_rates';
-  if p->>'scenario'='import' then
+  if p->>'scenario'='import' and coalesce(p->>'currency','')<>'RUB' then
    if (s.exchange->'fixed_rates') ? (p->>'currency') then
     applied_rule:=jsonb_build_object('mode','fixed','fixed',s.exchange->'fixed_rates'->(p->>'currency'));
    end if;
@@ -168,12 +168,11 @@ begin
    rate:=case applied_rule->>'mode' when 'fixed' then (applied_rule->>'fixed')::numeric when 'add' then rate+(applied_rule->>'add')::numeric else rate*(1+(applied_rule->>'percent')::numeric/100) end;
   else rate:=1; end if;
   purchase:=round(purchase*rate,2);
-  cost:=round(purchase+coalesce((inp->>'logistics')::numeric,0)+coalesce((inp->>'commission')::numeric,0)+case when p->>'scenario'='import' then coalesce((inp->>'duty')::numeric,0)+coalesce((inp->>'recycling')::numeric,0)+coalesce((inp->>'documents')::numeric,0) else 0 end,2);
-  if inp->>'quote_mode'='turnkey' then cost:=purchase; end if;
+  cost:=round(purchase+coalesce((inp->>'logistics')::numeric,0)+coalesce((inp->>'commission')::numeric,0)+coalesce((inp->>'duty')::numeric,0)+coalesce((inp->>'recycling')::numeric,0)+coalesce((inp->>'documents')::numeric,0),2);
   price:=(p->>'client_price')::numeric; median:=nullif(p->>'market_median','')::numeric;
   if price is null or price<cost or price>100000000000 or price='NaN'::numeric then raise exception 'backend_price_below_cost'; end if;
   if median is not null and (median<=0 or median>100000000000 or median='NaN'::numeric) then raise exception 'backend_bad_data'; end if;
-  calc:=jsonb_build_object('purchase_rub',purchase,'effective_rate',rate,'exchange_rule',applied_rule,'input',inp,'total_cost',cost,'calculated_at',now(),'rate_source',case when p->>'scenario'='rf' then 'RUB' when applied_rule->>'mode'='fixed' then 'company' else 'manual' end);
+  calc:=jsonb_build_object('purchase_rub',purchase,'effective_rate',rate,'exchange_rule',applied_rule,'input',inp,'total_cost',cost,'calculated_at',now(),'rate_source',case when p->>'currency'='RUB' or p->>'scenario'='rf' then 'RUB' when applied_rule->>'mode'='fixed' then 'company' else 'manual' end);
   if old.id is null then
    insert into public.request_options(request_id,company_id,title,description,scenario,currency,input,calculation,purchase_rub,total_cost,client_price,market_median,term,source_name,created_by)
    values(r.id,a.company_id,trim(p->>'title'),coalesce(p->>'description',''),p->>'scenario',case when p->>'scenario'='rf' then 'RUB' else p->>'currency' end,inp,calc,purchase,cost,price,median,coalesce(p->>'term',''),coalesce(p->>'source_name',''),p_actor) returning * into o;

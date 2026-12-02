@@ -45,7 +45,7 @@ begin
  assert bot_session_enqueue(84502,th,87002);
  claim:=bot_session_claim(co);
  assert claim->>'text'='Есть белая машина за 1900000 рублей' and claim->>'kind'='text';
- result:=bot_session_finish(87002,(claim->>'lease')::uuid,'Белая машина за 1 900 000 рублей.','{"kind":"quote","purchase":1900000,"currency":"RUB","color":"Белый"}');
+ result:=bot_session_finish(87002,(claim->>'lease')::uuid,'Белая машина за 1 900 000 рублей.','{"kind":"quote","purchase":1900000,"currency":"RUB","delivery_to":"Казань","logistics":0,"duty":0,"recycling":0,"color":"Белый"}');
  assert (select parsed->>'purchase'='1900000' and thread_id=th and option_id is null from bot_messages where id=result);
  assert not has_function_privilege('anon','bot_session_claim(uuid)','execute');
  assert not has_function_privilege('authenticated','bot_session_audio_ref(bigint,uuid)','execute');

@@ -71,14 +71,13 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
     const s=o.snapshot||{},car=s.car||{},chosen=s.choice||{};
     const fields=[['Клиент',s.client],['Телефон',s.phone],['Город доставки',s.city],['Менеджер при оформлении',s.manager],['Из КП',chosen.number?'№ '+chosen.number:null],
       ['Автомобиль',car.title||chosen.title||'Клиентский выбор ещё не записан'],['Описание',car.description],['Срок',car.term],['Цена клиенту',chosen.price!=null?Number(chosen.price).toLocaleString('ru-RU')+' ₽':null],
-      ['Источник',s.source],['Расчёт стороны',s.quote?.purchase?Number(s.quote.purchase).toLocaleString('ru-RU')+' '+s.currency+(s.quote.quote_mode==='turnkey'?' под ключ':''):null],
-      ['Себестоимость с доставкой',s.cost!=null?Number(s.cost).toLocaleString('ru-RU')+' ₽':null]];
+      ['Источник',s.source],[s.quote?.quote_mode==='turnkey'?'Архивная сумма':'Цена автомобиля',s.quote?.purchase?Number(s.quote.purchase).toLocaleString('ru-RU')+' '+s.currency:null],
+      ['Пункт доставки',s.quote?.delivery_to],['Себестоимость с доставкой',s.cost!=null?Number(s.cost).toLocaleString('ru-RU')+' ₽':null]];
     return '<section class="domain-box order-card"><h3>Карточка заказа</h3><span class="sub">№ '+esc(o.id.slice(0,8))+' · '+esc(new Date(o.created_at).toLocaleString('ru-RU'))+'</span><dl>'+fields.filter(([,v])=>v).map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl></section>';
   }
   function listingFields(v){
     if(!inbox?.manager_flow)return '';
     return input('listingPhone','Телефон продавца',v.listingPhone,'tel','placeholder="+7"')+
-      '<label class="field">Расчёт стороны<select data-wf="listingMode"><option value="itemized">Цена закупки</option><option value="turnkey" '+(v.listingMode==='turnkey'?'selected':'')+'>Под ключ</option></select></label>'+
       '<details><summary>Характеристики объявления</summary><div class="fields">'+Object.entries(window.PodborLots.attrs).map(([key,label])=>input('listing_'+key,label,v['listing_'+key],['year','mileage'].includes(key)?'number':'text')).join('')+'</div></details>';
   }
   function deliveryHtml(){
@@ -164,7 +163,7 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
     const f=m.parsed||{},terms=t.terms||{},currency=f.currency||terms.currency||'RUB';
     const photos=m.photos||[];
     return {message_id:m.id,terms_revision:terms.revision||0,title:f.model||'',description:[f.years,f.mileage!=null?f.mileage+' км':'',f.spec].filter(Boolean).join(', '),
-      purchase:f.purchase||'',term:f.term||'',currency,scenario:currency==='RUB'?'rf':'import',base_rate:currency==='RUB'?1:'',...(f.quote_mode==='turnkey'?{}:terms.fees),...Object.fromEntries(Object.keys(fees).filter(k=>f[k]!=null).map(k=>[k,f[k]])),quote_mode:f.quote_mode||'itemized',vehicle:{year:f.years,mileage:f.mileage,generation:f.generation,color:f.color,trim:f.trim,body:f.body,gearbox:f.gearbox,fuel:f.fuel,drive:f.drive},photos:[],candidates:photos,source_name:'Запрос '+t.code};
+      legacyAmount:f.quote_mode==='turnkey'?f.purchase:null,purchase:f.quote_mode==='turnkey'?'':f.purchase||'',term:f.term||'',currency,scenario:currency==='RUB'?'rf':'import',base_rate:currency==='RUB'?1:'',commission:terms.fees?.commission||0,documents:terms.fees?.documents||0,logistics:'',duty:'',recycling:'',delivery_to:f.delivery_to||'',...Object.fromEntries(Object.keys(fees).filter(k=>f[k]!=null).map(k=>[k,f[k]])),vehicle:{year:f.years,mileage:f.mileage,generation:f.generation,color:f.color,trim:f.trim,body:f.body,gearbox:f.gearbox,fuel:f.fuel,drive:f.drive},photos:[],candidates:photos,source_name:'Запрос '+t.code};
   }
   async function run(fn){
     if(busy||isBusy()||domain().isBusy())return;
@@ -204,7 +203,7 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
       if(act==='use'){const t=inbox.threads.find(t=>t.id===thread);const m=t?.messages.find(m=>m.id===val);if(m)draft=draftFrom(t,m);}
       if(act==='source'){
         const [name,index]=val.split(':');const row=name==='manual'?inbox.listings?.[index]:inbox.sources.find(s=>s.source===name)?.results[index];
-        if(row)draft={title:row.title,quote_mode:row.quote_mode||'itemized',vehicle:{...row.vehicle,listing_url:row.link||undefined},purchase:row.calls?.find(c=>c.actual_price!=null)?.actual_price??row.purchase??'',term:row.term,currency:row.currency,scenario:row.currency==='RUB'?'rf':'import',base_rate:row.currency==='RUB'?1:'',source_name:name==='stock'?'МойСклад':String(row.link||'Объявление').slice(0,200),client_price:''};
+        if(row)draft={title:row.title,vehicle:{...row.vehicle,listing_url:row.link||undefined},purchase:row.calls?.find(c=>c.actual_price!=null)?.actual_price??(row.quote_mode==='turnkey'?'':row.purchase)??'',term:row.term,currency:row.currency,scenario:row.currency==='RUB'?'rf':'import',base_rate:row.currency==='RUB'?1:'',source_name:name==='stock'?'МойСклад':String(row.link||'Объявление').slice(0,200),client_price:''};
       }
       if(draft&&domain().startDraft(draft)){previewPhotos(domain().getDraft());requestAnimationFrame(()=>document.querySelector('#domainOptionForm')?.scrollIntoView({block:'start'}));}
     });
@@ -235,7 +234,7 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
         const v=formValues,phone=(v.listingPhone||'').replace(/[^\d+]/g,'').replace(/^8(?=\d{10}$)/,'+7');
         if(phone&&!/^\+?\d{10,15}$/.test(phone)){flash('Проверьте телефон продавца');return;}
         const vehicle=Object.fromEntries(Object.keys(window.PodborLots.attrs).filter(k=>v['listing_'+k]).map(k=>[k,v['listing_'+k]]));
-        await op('listing.save',{request_id:id,url:v.listingUrl,title:v.listingTitle,purchase:v.listingPrice||null,phone,vehicle,quote_mode:v.listingMode||'itemized'});
+        await op('listing.save',{request_id:id,url:v.listingUrl,title:v.listingTitle,purchase:v.listingPrice||null,phone,vehicle});
         Object.keys(v).filter(k=>k.startsWith('listing')).forEach(k=>delete v[k]);
         delete formValues.listingUrl;delete formValues.listingTitle;delete formValues.listingPrice;flash('Объявление сохранено');
       }

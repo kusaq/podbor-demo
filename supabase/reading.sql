@@ -81,6 +81,7 @@ begin
   end if;
   if not p_new then
    root_id:=prior.root_job; base:=prior.fields; src:=prior.source;
+   if prior.fields->>'quote_mode'='turnkey' then base:=base-array['purchase','currency','quote_mode']; end if;
    additions:=concat_ws(E'\n',nullif(prior.additions,''),nullif(raw,''));
    if length(additions)>8000 then raise exception 'reading_too_long'; end if;
   end if;
@@ -97,16 +98,7 @@ begin
   acknowledged:=case when p_thread is null then 'Разбираю пожелания клиента. Пришлю параметры на проверку.' else 'Разбираю ответ. Перед отправкой менеджеру покажу, что понял.' end;
   insert into bot_outbox(chat_id,actor_id,scope_company_id,thread_id,dedupe_key,body) values(p_actor,p_actor,co,p_thread,'reading:wait:'||p_job,jsonb_build_object('text',acknowledged));
  end if;
- return jsonb_build_object('handled',true,'lease',d.lease,'source',d.source,'additions',d.additions,'previous',d.fields,'summary',d.summary,'draft_question',d.question,'question',bot_read_question(d),
-  'term_history',case when p_inline and prior.additions<>'' and prior.question='Какой срок поставки? Если пока неизвестен, так и напишите.'
-   and prior.fields->>'quote_mode'='turnkey' and not (prior.fields ?| array['logistics','duty','recycling','documents','commission']) then (
-    select jsonb_build_object('fields',h.fields,'additions',h.additions) from bot_readings h
-    where h.root_job=prior.root_job and h.actor_id=p_actor and h.thread_id=p_thread and h.company_id=co
-     and h.state='superseded' and h.question=prior.question and h.fields->>'quote_mode'='turnkey'
-     and h.fields->'purchase'=prior.fields->'purchase' and h.fields->'currency'=prior.fields->'currency'
-     and h.fields ?| array['logistics','duty','recycling','documents','commission']
-    order by h.created_at desc,h.job_id desc limit 1
-   ) end);
+ return jsonb_build_object('handled',true,'lease',d.lease,'source',d.source,'additions',d.additions,'previous',d.fields,'summary',d.summary,'draft_question',d.question,'question',bot_read_question(d));
 end $$;
 
 create or replace function public.bot_read_claim(p_company uuid)
@@ -133,9 +125,12 @@ create or replace function public.bot_read_fields(lead boolean,f jsonb)
 returns jsonb language plpgsql immutable security invoker set search_path=public,pg_temp as $$
 declare k text; v jsonb; s text; output jsonb:='{}'; allowed text[];
 begin
+ if not lead and f?'quote_mode' then
+  f:=case when f->>'quote_mode'='turnkey' then f-array['purchase','currency','quote_mode'] else f-'quote_mode' end;
+ end if;
  if jsonb_typeof(f) is distinct from 'object' or length(f::text)>9000 then raise exception 'invalid_fields'; end if;
  allowed:=case when lead then array['client_name','phone','budget','brand','model','generation','years','mileage','color','trim','city','filters','spec']
- else array['kind','purchase','currency','quote_mode','logistics','duty','recycling','documents','commission','model','years','mileage','term','color','trim','body','gearbox','fuel','drive','generation'] end;
+ else array['kind','purchase','currency','delivery_to','logistics','duty','recycling','documents','commission','model','years','mileage','term','color','trim','body','gearbox','fuel','drive','generation'] end;
  for k,v in select key,value from jsonb_each(f) loop
   if not k=any(allowed) then raise exception 'invalid_field'; end if;
   if v='null'::jsonb then continue; end if;
@@ -149,14 +144,13 @@ begin
    if s='' then continue; end if;
    if k='phone' then s:=regexp_replace(s,'[ ()+-]','','g'); if s~'^8[0-9]{10}$' then s:='7'||substr(s,2); end if; if s!~'^[0-9]{10,15}$' then raise exception 'invalid_phone'; end if; end if;
    if k not in ('client_name','phone','spec','city') and (s~*'(https?://|www\.|t\.me/|@|[+]?[0-9][0-9 ()-]{8,}[0-9])' or (lead and length(f->>'client_name')>=3 and strpos(lower(s),lower(f->>'client_name'))>0)) then raise exception 'contact_in_result'; end if;
-   if (k='currency' and s not in ('RUB','JPY','CNY','USD','EUR')) or (k='quote_mode' and s not in ('turnkey','itemized')) or (k='kind' and s not in ('quote','clarification','unavailable','unintelligible')) then raise exception 'invalid_enum'; end if;
+   if (k='currency' and s not in ('RUB','JPY','CNY','USD','EUR')) or (k='kind' and s not in ('quote','clarification','unavailable','unintelligible')) then raise exception 'invalid_enum'; end if;
    v:=to_jsonb(s);
   end if;
   output:=output||jsonb_build_object(k,v);
  end loop;
  if not lead then
   if not output?'kind' then raise exception 'missing_kind'; end if;
-  if output->>'kind'='quote' and not output?&array['purchase','currency'] then raise exception 'invalid_quote'; end if;
   if output->>'kind'<>'quote' and (output-'kind')<>'{}' then raise exception 'invalid_clarification'; end if;
  end if;
  return output;
@@ -171,16 +165,15 @@ begin
  ('budget','Бюджет, ₽'),('mileage','Пробег, км'),('color','Цвет'),('trim','Комплектация'),('city','Город'),('spec','Пожелания'),
  ('body','Кузов'),('gearbox','Коробка'),('drive','Привод'),('fuel','Топливо'),('price_from','Цена от, ₽'),('price_to','Цена до, ₽'),
  ('year_from','Год от'),('year_to','Год до'),('mileage_from','Пробег от, км'),('mileage_to','Пробег до, км'),
- ('quote_mode','Расчёт'),('purchase','Цена поставщика'),('logistics','Доставка, ₽'),('duty','Пошлина, ₽'),('recycling','Утильсбор, ₽'),
+ ('delivery_to','Пункт доставки'),('purchase','Цена авто'),('logistics','Доставка, ₽'),('duty','Пошлина, ₽'),('recycling','Утильсбор, ₽'),
  ('documents','Оформление, ₽'),('commission','Комиссия, ₽'),('term','Срок')) labels(k,title) loop
   value:=coalesce(f->>x.k,f->'filters'->>x.k);
   if value is null then continue; end if;
-  if x.k='quote_mode' then value:=case value when 'turnkey' then 'Под ключ' else 'Цена и расходы отдельно' end; end if;
   if (x.k='price_to' and value=f->>'budget') or (x.k='mileage_to' and value=f->>'mileage') then continue; end if;
   if x.k in ('budget','purchase','price_from','price_to','mileage','mileage_from','mileage_to','logistics','duty','recycling','documents','commission') then
    value:=replace(to_char(trunc(value::numeric),'FM999,999,999,999,990'),',',' ')||case when strpos(value,'.')>0 then ','||split_part(value,'.',2) else '' end;
   end if;
-  if x.k='purchase' then value:=value||' '||(f->>'currency'); end if;
+  if x.k='purchase' then value:=value||coalesce(' '||(f->>'currency'),'')||case when f->>'currency'='RUB' then ' (ориентир)' else '' end; end if;
   lines:=array_append(lines,x.title||': '||value);
  end loop;
  return array_to_string(lines,E'\n');
@@ -224,6 +217,11 @@ begin
  if not lead and (nullif(trim(p_summary),'') is null or p_summary~*'(https?://|www\.|t\.me/|@|\+[0-9][0-9 ()-]{8,}[0-9])') then raise exception 'invalid_supplier_text'; end if;
  if d.parent_job is not null then
   select * into strict previous from bot_readings where job_id=d.parent_job for update;
+  if not lead and d.fields->>'kind'='quote' and supplier_quote_missing(d.fields) is not null then
+   if facts->>'kind' in ('clarification','unintelligible') then
+    facts:=d.fields; p_summary:=d.summary;
+   end if;
+  end if;
   if lead and previous.fields?'filters' and facts?'filters' then
    facts:=jsonb_set(facts,'{filters}',(previous.fields->'filters')||(facts->'filters'));
   end if;
@@ -233,10 +231,15 @@ begin
   select string_agg(label,', ' order by pos) into missing from (values (1,'client_name','имя'),(2,'phone','телефон'),(3,'brand','марку'),(4,'model','модель'),(5,'budget','бюджет')) as needed(pos,k,label) where not facts?k;
  end if;
  prompt:=coalesce(case when p_question ~ '[[:alpha:]]' then nullif(trim(p_question),'') end,case when missing is not null then 'Уточните одним сообщением: '||missing||'.' when facts->>'kind'='unintelligible' then 'Повторите сообщение текстом или голосом.' end,'');
+ if not lead and facts->>'kind'='quote' then
+  missing:=supplier_quote_missing(facts);
+  if missing is not null then prompt:='Укажите '||missing||'.'; end if;
+ end if;
  -- Count progress in the fields the user was asked about, not in the model's wording.
  -- A resolved price followed by a missing ETA is a different question.
  stalled:=prompt<>'' and d.question<>'' and not (
   (lead and exists(select 1 from unnest(array['client_name','phone','brand','model','budget']) k where facts?k and not d.fields?k))
+  or (not lead and facts->>'kind'='quote' and exists(select 1 from unnest(array['purchase','currency','logistics','duty','recycling','delivery_to']) k where facts?k and not d.fields?k))
   or (not lead and prompt='Какой срок поставки? Если пока неизвестен, так и напишите.' and d.question<>prompt)
  );
  if stalled and not lead and d.fields->>'kind'='quote' and facts->>'kind'='unintelligible' then
@@ -260,7 +263,7 @@ begin
  if bot_read_lines(facts)<>'' then msg:=msg||E'\n\n'||bot_read_lines(facts); end if;
  if stalled then
   msg:=msg||E'\n\nНе удалось разобрать уточнение. '||case
-   when missing is not null then 'Для заявки ещё нужны '||missing||'.'
+   when missing is not null then 'Ещё нужны '||missing||'.'
    when prompt='Какой срок поставки? Если пока неизвестен, так и напишите.' then 'Срок можно пропустить или написать, например «примерно месяц».'
    else 'Можно дополнить черновик позже.' end;
  elsif prompt<>'' then msg:=msg||E'\n\n'||case when prompt='Какой срок поставки? Если пока неизвестен, так и напишите.' then 'Какой срок поставки?' else prompt end;
@@ -280,6 +283,16 @@ begin
  if exists(select 1 from bot_outbox where dedupe_key='reading:click:'||p_job or dedupe_key='intake:'||p_job) then return; end if;
  select * into d from bot_readings where actor_id=p_actor and revision=p_revision for update;
  if not found or not bot_read_allowed(d) then raise exception 'crm_forbidden'; end if;
+ if d.state in ('ready','editing') and d.thread_id is not null and d.fields->>'kind'='quote' and supplier_quote_missing(d.fields) is not null then
+  d.question:='Укажите '||supplier_quote_missing(d.fields)||'.';
+  if d.fields->>'quote_mode'='turnkey' then d.fields:=d.fields-array['purchase','currency','quote_mode']; end if;
+  update bot_readings set question=d.question,fields=d.fields where job_id=d.job_id;
+  if p_action in ('yes','send','noterm') then
+   insert into bot_outbox(chat_id,actor_id,scope_company_id,thread_id,dedupe_key,body)
+    values(p_actor,p_actor,d.company_id,d.thread_id,'reading:click:'||p_job,bot_read_card(d,d.question));
+   return;
+  end if;
+ end if;
  -- Only optional details can advance to review. A skipped mandatory question parks the draft.
  term_only:=d.thread_id is not null and d.fields->>'kind'='quote' and not (d.fields?'term') and d.question='Какой срок поставки? Если пока неизвестен, так и напишите.';
  optional_lead:=d.thread_id is null and d.fields?&array['client_name','phone','brand','model','budget']

@@ -29,13 +29,15 @@ language sql immutable set search_path=public,pg_temp as $$
   "Перестал отвечать",
   "Другое"
  ],
- "supplier_instruction": "Ответьте на это сообщение. Укажите машину, цену, валюту и срок. Уточните, входит ли доставка. Фото одной машины можно прислать альбомом.",
+ "supplier_instruction": "Смахните это сообщение для ответа. Укажите машину и срок, если он известен. Фото одной машины можно прислать альбомом.",
  "offer_note": "",
  "active_sources": ["stock","market"],
  "muted_events": []
 }'::jsonb
 $$;
 alter table public.app_companies add column if not exists operations jsonb not null default public.crm_operation_defaults();
+update public.app_companies set operations=jsonb_set(operations,'{supplier_instruction}',public.crm_operation_defaults()->'supplier_instruction')
+where operations->>'supplier_instruction'='Ответьте на это сообщение. Укажите машину, цену, валюту и срок. Уточните, входит ли доставка. Фото одной машины можно прислать альбомом.';
 create or replace function public.crm_valid_operations(cfg jsonb) returns boolean
 language plpgsql immutable set search_path=public,pg_temp as $$
 begin

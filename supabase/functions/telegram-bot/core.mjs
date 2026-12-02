@@ -3,7 +3,7 @@ import {newLeadMessage} from './routing.mjs';
 export const ACTIONS=['create_request','update_request','add_note','send_supplier_request','reply_supplier','supplier_option','create_offer','mark_offer_sent','unknown'];
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function cleanContact(text,known=[]){let s=String(text||'');const removed=[];for(const [name,re] of [['ссылка',/https?:\/\/\S+|www\.\S+/gi],['email',/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi],['ник',/@[a-z0-9_]+/gi],['телефон',/(?:\+\d[\d ()-]{8,}\d|\b[78](?:[ ()-]*\d){10}\b)/g]])s=s.replace(re,()=>{removed.push(name);return '[удалено: '+name+']'});for(const value of known.filter(x=>x&&x.length>2))s=s.split(value).join('[удалено: данные клиента]');return {text:s,removed:[...new Set(removed)]};}
-export function supplierTemplate(r,code,instruction){const fields=[['Марка',r.brand],['Модель',r.model],['Поколение',r.generation],['Годы',r.years],['Пробег до, км',r.mileage],['Цвет',r.color],['Комплектация',r.trim]];return ['Запрос № '+code,...fields.filter(([,v])=>v!=null&&v!=='').map(([k,v])=>k+': '+v),instruction].filter(Boolean).join('\n');}
+export function supplierTemplate(r,code,instruction){const fields=[['Марка',r.brand],['Модель',r.model],['Поколение',r.generation],['Годы',r.years],['Пробег до, км',r.mileage],['Цвет',r.color],['Комплектация',r.trim]];return ['Запрос № '+code,...fields.filter(([,v])=>v!=null&&v!=='').map(([k,v])=>k+': '+v),'Назовите цену самой машины в исходной валюте или ориентир в рублях. Отдельно укажите утильсбор, таможенные платежи, стоимость доставки в рублях и пункт доставки. Если расхода нет, укажите 0.',instruction].filter(Boolean).join('\n');}
 export function validateIntent(raw){if(!raw||typeof raw!=='object'||Array.isArray(raw)||!ACTIONS.includes(raw.action))throw Error('bad_intent');const allowed=['action','fields','text','question'];if(Object.keys(raw).some(k=>!allowed.includes(k)))throw Error('bad_intent');const fields=raw.fields||{};if(!fields||typeof fields!=='object'||Array.isArray(fields)||JSON.stringify(fields).length>12000)throw Error('bad_intent');for(const k of Object.keys(fields))if(!['client_name','phone','model','brand','budget','generation','years','mileage','spec','color','trim','status','reasons','main_reason','note','next_contact_at','scenario','currency','purchase','base_rate','logistics','duty','recycling','documents','commission','client_price','market_median','term','selected_numbers'].includes(k))throw Error('bad_intent');return {action:raw.action,fields,text:String(raw.text||'').slice(0,3000),question:String(raw.question||'').slice(0,1000)};}
 export function privateUpdate(update){const m=update?.message;const cb=update?.callback_query;if(m)return m.chat?.type==='private'&&!m.from?.is_bot&&String(m.chat.id)===String(m.from?.id);if(cb)return cb.message?.chat?.type==='private'&&String(cb.message.chat.id)===String(cb.from?.id);return false;}
 export class BotEngine{
@@ -85,7 +85,7 @@ export class BotEngine{
 }
 export async function boundedBytes(response,max){if(!response.ok)throw Error('download_failed');if(Number(response.headers.get('content-length'))>max)throw Error('file_too_large');const reader=response.body.getReader(),chunks=[];let total=0;try{while(true){const {value,done}=await reader.read();if(done)break;total+=value.length;if(total>max)throw Error('file_too_large');chunks.push(value);}}finally{await reader.cancel().catch(()=>{});}const result=new Uint8Array(total);let at=0;for(const chunk of chunks){result.set(chunk,at);at+=chunk.length;}return result;}
 
-export const structuredExample='Год: 2022\nПробег: 35000 км\nЦена: 1800000 JPY\nСрок: 45 дней';
+export const structuredExample='Цена авто: 1800000 JPY\nТаможня: 200000 RUB\nУтильсбор: 100000 RUB\nДоставка: 80000 RUB\nКуда: Казань';
 export function structuredReply(text,model){
  const fields={model}, lines=String(text).trim().split(/\r?\n/);
  if(/^(нет в наличии|вариантов нет)[.!]?$/iu.test(text.trim()))return {text:'Вариантов нет',parsed:{}};
@@ -97,15 +97,16 @@ export function structuredReply(text,model){
    if(key==='год'&&/^(19|20)\d\d$/.test(value)){fields.years=value;continue;}
    if(key==='пробег'&&/^\d[\d ]{0,9}(?:\s*км)?$/iu.test(value)){fields.mileage=Number(value.replace(/[^\d]/g,''));continue;}
    const price=value.match(/^(\d[\d ]{0,13}(?:[.,]\d{1,2})?)\s*(RUB|JPY|CNY|USD|EUR|₽)$/i);
-   if((key==='цена'||key==='под ключ')&&price){if(fields.purchase)return null;if(key==='под ключ')fields.quote_mode='turnkey';fields.purchase=Number(price[1].replace(/ /g,'').replace(',','.'));fields.currency=price[2]==='₽'?'RUB':price[2].toUpperCase();continue;}
-   const fee={доставка:'logistics',пошлина:'duty',утильсбор:'recycling',оформление:'documents',комиссия:'commission'}[key];
+   if(['цена','цена авто','цена машины','стоимость авто','цена автомобиля'].includes(key)&&price){if(fields.purchase)return null;fields.purchase=Number(price[1].replace(/ /g,'').replace(',','.'));fields.currency=price[2]==='₽'?'RUB':price[2].toUpperCase();continue;}
+   if(['куда','до куда','город доставки','пункт доставки','куда доставка'].includes(key)&&/^[\p{L}][\p{L} .-]{0,100}$/u.test(value)){fields.delivery_to=value;continue;}
+   const fee={доставка:'logistics',таможня:'duty',пошлина:'duty',утиль:'recycling',утильсбор:'recycling',оформление:'documents',комиссия:'commission'}[key];
    if(fee&&price&&['RUB','₽'].includes(price[2].toUpperCase())){fields[fee]=Number(price[1].replace(/ /g,'').replace(',','.'));continue;}
    const attr={кузов:'body',коробка:'gearbox',топливо:'fuel',привод:'drive',поколение:'generation',цвет:'color',комплектация:'trim'}[key];
    if(attr&&/^[\p{L}\d][\p{L}\d -]{0,40}$/u.test(value)&&!/\d[\d -]{8,}\d/.test(value)){fields[attr]=value;continue;}
    if(key==='срок'&&/^(в наличии|\d{1,3}(?:\s*-\s*\d{1,3})?\s*(?:дней|дня|день))$/iu.test(value)){fields.term=value;continue;}
    return null;
  }
- if(!fields.purchase||!fields.currency)return null;
- const safe=[model,fields.years&&'Год: '+fields.years,fields.mileage!=null&&'Пробег: '+fields.mileage+' км',(fields.quote_mode==='turnkey'?'Под ключ: ':'Цена: ')+fields.purchase+' '+fields.currency,fields.term&&'Срок: '+fields.term,...Object.entries({body:'Кузов',gearbox:'Коробка',fuel:'Топливо',drive:'Привод',generation:'Поколение',color:'Цвет',trim:'Комплектация',logistics:'Доставка, ₽',duty:'Пошлина, ₽',recycling:'Утильсбор, ₽',documents:'Оформление, ₽',commission:'Комиссия, ₽'}).filter(([key])=>fields[key]!=null).map(([key,label])=>label+': '+fields[key])].filter(Boolean).join('\n');
+ if(!['purchase','duty','recycling','logistics','delivery_to'].some(k=>k in fields))return null;
+ const safe=[model,fields.years&&'Год: '+fields.years,fields.mileage!=null&&'Пробег: '+fields.mileage+' км',fields.purchase&&'Цена авто: '+fields.purchase+' '+fields.currency,fields.delivery_to&&'Пункт доставки: '+fields.delivery_to,fields.term&&'Срок: '+fields.term,...Object.entries({body:'Кузов',gearbox:'Коробка',fuel:'Топливо',drive:'Привод',generation:'Поколение',color:'Цвет',trim:'Комплектация',logistics:'Доставка, ₽',duty:'Пошлина, ₽',recycling:'Утильсбор, ₽',documents:'Оформление, ₽',commission:'Комиссия, ₽'}).filter(([key])=>fields[key]!=null).map(([key,label])=>label+': '+fields[key])].filter(Boolean).join('\n');
  return {text:safe,parsed:fields};
 }

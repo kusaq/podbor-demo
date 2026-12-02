@@ -200,7 +200,7 @@ Deno.serve(async (req) => {
     return json({ code: code.match(/.{4}/g)!.join('-'), expiresAt });
   }
   const newQuote=action==='backend.option.save'?p.input:action==='workflow.option.fromReply'?p.option?.input:null;
-  if((action==='workflow.listing.call'||newQuote?.quote_mode==='turnkey'||newQuote?.vehicle)&&!await hasManagerSchema())return json({error:'backend_update_pending'},503);
+  if((action==='workflow.listing.call'||newQuote?.vehicle)&&!await hasManagerSchema())return json({error:'backend_update_pending'},503);
   if (action?.startsWith('workflow.')) {
     if (!['admin','owner','manager'].includes(me.role)) return json({error:'crm_forbidden'},403);
     const op=action.slice(9);
@@ -271,11 +271,11 @@ Deno.serve(async (req) => {
       if (data.id && (!uuid(data.id) || !version(data.version)) || !str(data.title,200) || !String(data.title).trim() || !str(data.description ?? '',2000) || !str(data.term ?? '',200) || !str(data.source_name ?? '',200) ||
           !['rf','import'].includes(String(data.scenario)) || !['RUB','CNY','JPY','USD','EUR'].includes(String(data.currency)) || !number(data.client_price,0.01,100000000000) || data.market_median != null && data.market_median !== '' && !number(data.market_median,0.01,100000000000)) return json({ error: 'backend_bad_data' }, 400);
       const input = data.input as Record<string,unknown>;
-      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k=>!['purchase','logistics','duty','recycling','documents','commission','base_rate','quote_mode','vehicle'].includes(k)) ||
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k=>!['purchase','logistics','duty','recycling','documents','commission','base_rate','quote_mode','delivery_to','vehicle'].includes(k)) ||
           !number(input.purchase,0.01,100000000000) || ['logistics','duty','recycling','documents','commission'].some(k=>!number(input[k],0,100000000000)) || input.base_rate != null && !number(input.base_rate,0,100000)) return json({ error: 'backend_bad_data' }, 400);
       const mode=input.quote_mode??'itemized', vehicle=input.vehicle??{};
-      if (!['turnkey','itemized'].includes(String(mode)) || !vehicle || typeof vehicle!=='object' || Array.isArray(vehicle) || JSON.stringify(vehicle).length>1200) return json({error:'backend_bad_data'},400);
-      data.input={...Object.fromEntries(Object.entries(input).filter(([k])=>!['quote_mode','vehicle'].includes(k)).map(([k,v])=>[k,Number(v)])),...(input.quote_mode?{quote_mode:mode}:{}),...(input.vehicle?{vehicle}:{})};data.client_price=Number(data.client_price);data.market_median=data.market_median ? Number(data.market_median) : null;
+      if (mode!=='itemized'||(input.delivery_to!=null&&!str(input.delivery_to,160)) || !vehicle || typeof vehicle!=='object' || Array.isArray(vehicle) || JSON.stringify(vehicle).length>1200) return json({error:'backend_bad_data'},400);
+      data.input={...Object.fromEntries(Object.entries(input).filter(([k])=>!['quote_mode','delivery_to','vehicle'].includes(k)).map(([k,v])=>[k,Number(v)])),...(input.delivery_to?{delivery_to:String(input.delivery_to).trim()}:{}),...(input.vehicle?{vehicle}:{})};data.client_price=Number(data.client_price);data.market_median=data.market_median ? Number(data.market_median) : null;
     }
     if (operation === 'option.review' && (!version(data.version) || !['requested','approved','rejected'].includes(String(data.decision)) || !str(data.note ?? '',2000))) return json({ error: 'backend_bad_data' }, 400);
     if (operation === 'option.archive' && (!version(data.version) || typeof data.archived !== 'boolean')) return json({ error: 'backend_bad_data' }, 400);

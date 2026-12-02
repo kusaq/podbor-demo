@@ -99,9 +99,7 @@ begin
    if jsonb_typeof(v)<>'number' or v::text::numeric not between 0 and 100000000000 then raise exception 'invalid_number'; end if;
   elsif k='currency' then
    if coalesce(p_facts->>k,'') not in ('RUB','JPY','CNY','USD','EUR') then raise exception 'invalid_currency'; end if;
-  elsif k='quote_mode' then
-   if coalesce(p_facts->>k,'') not in ('turnkey','itemized') then raise exception 'invalid_mode'; end if;
-  elsif k in ('model','years','term','color','trim','body','gearbox','fuel','drive','generation') then
+  elsif k in ('delivery_to','model','years','term','color','trim','body','gearbox','fuel','drive','generation') then
    if jsonb_typeof(v)<>'string' or length(p_facts->>k) not between 1 and 120 or (p_facts->>k) ~ '[[:cntrl:]@/:+]' then raise exception 'invalid_field'; end if;
   else raise exception 'invalid_fact'; end if;
  end loop;

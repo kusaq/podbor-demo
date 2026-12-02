@@ -10,7 +10,7 @@ do $$
 declare lead jsonb:='{"model":"Fixturebrand Camry","client_name":"Private Client","phone":"79991234567","budget":3000000,"generation":"XV70","years":"2022","consent_at":"2026-10-10T10:00:00Z"}';
  search jsonb:='{"brand":"","color":"белый","trim":"Prestige"}';
  tariff jsonb:='{"id":"81104","revision":0,"currency":"JPY","enabled":true,"brands":["Fixturebrand"],"fees":{"logistics":50000,"commission":10000,"duty":200000,"recycling":100000,"documents":5000}}';
- draft jsonb:='{"title":"Camry 2022","scenario":"import","currency":"JPY","input":{"purchase":1000000,"base_rate":0.5,"logistics":50000,"commission":10000,"duty":200000,"recycling":100000,"documents":5000},"client_price":1050000,"market_median":1050000,"term":"45 дней"}';
+ draft jsonb:='{"title":"Camry 2022","scenario":"import","currency":"JPY","input":{"delivery_to":"Казань","purchase":1000000,"base_rate":0.5,"logistics":50000,"commission":10000,"duty":200000,"recycling":100000,"documents":5000},"client_price":1050000,"market_median":1050000,"term":"45 дней"}';
  a jsonb; msg uuid; oid uuid; img uuid; img2 uuid; rid uuid; th uuid; other uuid; offer jsonb; token uuid:=gen_random_uuid(); source jsonb; external text; photo uuid; result jsonb;
 begin
  perform crm_workflow(81102,'catalog.add','{"country":"Швеция","make":"Fixture","model":"Local only"}');
