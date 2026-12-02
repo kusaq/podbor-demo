@@ -86,7 +86,7 @@ const cars = [
   ['Mazda','CX-5','мазда','сх-5'],['BMW','X5','бмв','х5'],['Volkswagen','Tiguan','фольксваген','тигуан']
 ];
 function amount(s){
-  const m=s.trim().toLowerCase().match(/^(?:до\s*)?(\d[\d \u00a0\u202f]*(?:[.,]\d+)?)\s*(млн|миллион[а-я]*|тыс[а-я.]*)?(?:\s*(?:₽|руб[а-я.]*|rub))?$/u);
+  const m=s.trim().toLowerCase().match(/^(?:до\s*)?(\d[\d \u00a0\u202f]*(?:[.,]\d+)?)\s*(млн|миллион[а-я]*|тыс[а-я.]*|[кk](?![а-яa-z]))?(?:\s*(?:₽|руб[а-я.]*|rub))?$/u);
   if(!m)return null;
   const n=Number(m[1].replace(/\s/g,'').replace(',','.'))*(m[2]?m[2].startsWith('м')?1e6:1000:1);
   return n>0&&n<=1e11?n:null;
@@ -113,8 +113,8 @@ export function intakeFields(text,origin,previous){
   if(self&&!f.client_name)f.client_name=self.slice(1).filter(Boolean).join(' ');
   const city=value.match(/(?:доставк[ауи]|доставкой)\s+(?:до|в)\s+([А-ЯЁ][а-яё-]{1,50})(?=[\s.,;!?]|$)/u);if(city)f.city=city[1];
   // An unlabelled limit needs a monetary unit. "Пробег до 80 тыс." is not a price.
-  const labelled=value.match(/бюджет(?:ом)?\s*[:,]?\s*(?:(?:где[- ]то|примерно|около|в районе|до|порядка)\s+)*(\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?(?:\s*(?:млн|миллион[а-я]*|тыс[а-я.]*))?)(?!\d)/iu);
-  const limit=value.match(/(?:^|\s)до\s+(\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?\s*(?:(?:тыс[а-я.]*|млн|миллион[а-я]*)\s*(?:₽|руб[а-я.]*|RUB)|млн|миллион[а-я]*|₽|руб[а-я.]*|RUB))(?=$|[\s,.;!?])/iu);
+  const labelled=value.match(/бюджет(?:ом)?\s*[:,]?\s*(?:(?:где[- ]то|примерно|около|в районе|до|порядка)\s+)*(\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?(?:\s*(?:млн|миллион[а-я]*|тыс[а-я.]*|[кk](?![а-яa-z])))?)(?!\d)/iu);
+  const limit=value.match(/(?:^|\s)до\s+(\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?\s*(?:(?:тыс[а-я.]*|[кk](?![а-яa-z])|млн|миллион[а-я]*)\s*(?:₽|руб[а-я.]*|RUB)|млн|миллион[а-я]*|₽|руб[а-я.]*|RUB))(?=$|[\s,.;!?])/iu);
   const budget=amount(labelled?.[1] || limit?.[1] || '');if(budget)f.budget=budget;
   const year=value.match(/(?:^|[^\d])((?:19|20)\d{2})(?:\s*[-–]\s*((?:19|20)\d{2}))?(?=\s*(?:г(?:од|\.|\s)|[,.;]|$))/iu);
   if(year){const prefix=value.slice(0,year.index+1).trimEnd().match(/(?:^|\s)(от|с|до)$/iu);f.years=(prefix&&!year[2]?prefix[1]+' ':'')+[year[1],year[2]].filter(Boolean).join('-');}

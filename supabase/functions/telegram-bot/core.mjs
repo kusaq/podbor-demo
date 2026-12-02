@@ -1,3 +1,4 @@
+import {deliveryTermAnswer,readMoney} from './supplier-quote.mjs';
 import {newLeadMessage} from './routing.mjs';
 // Transport-independent bot logic. Incoming text, supplier content and AI output are untrusted.
 export const ACTIONS=['create_request','update_request','add_note','send_supplier_request','reply_supplier','supplier_option','create_offer','mark_offer_sent','unknown'];
@@ -65,7 +66,7 @@ export class BotEngine{
   }
   const route=actor.bound;
   if(route.kind==='photo' || route.kind==='album'){
-    if(!m.photo?.length || original.trim()){await this.p.notice(actor,'Прикрепите фотографии ответом на приглашение «Добавить фото». Для нового варианта откройте запрос.');return;}
+    if(!m.photo?.length || original.trim()){await this.p.notice(actor,'Пришлите фото без подписи ответом на подтверждение отправки варианта.');return;}
     await this.p.supplierReply(actor,m,{text:''},job.id);return;
   }
   if(['new','intake','draft','supplier','question'].includes(route.kind)){
@@ -96,17 +97,17 @@ export function structuredReply(text,model){
    if(key==='модель'&&value.toLowerCase()===model.toLowerCase())continue;
    if(key==='год'&&/^(19|20)\d\d$/.test(value)){fields.years=value;continue;}
    if(key==='пробег'&&/^\d[\d ]{0,9}(?:\s*км)?$/iu.test(value)){fields.mileage=Number(value.replace(/[^\d]/g,''));continue;}
-   const price=value.match(/^(\d[\d ]{0,13}(?:[.,]\d{1,2})?)\s*(RUB|JPY|CNY|USD|EUR|₽)$/i);
-   if(['цена','цена авто','цена машины','стоимость авто','цена автомобиля'].includes(key)&&price){if(fields.purchase)return null;fields.purchase=Number(price[1].replace(/ /g,'').replace(',','.'));fields.currency=price[2]==='₽'?'RUB':price[2].toUpperCase();continue;}
+   const price=readMoney(value);
+   if(['цена','цена авто','цена машины','стоимость авто','цена автомобиля'].includes(key)&&price){if(fields.purchase||!price.amount)return null;fields.purchase=price.amount;if(price.currency)fields.currency=price.currency;continue;}
    if(['куда','до куда','город доставки','пункт доставки','куда доставка'].includes(key)&&/^[\p{L}][\p{L} .-]{0,100}$/u.test(value)){fields.delivery_to=value;continue;}
    const fee={доставка:'logistics',таможня:'duty',пошлина:'duty',утиль:'recycling',утильсбор:'recycling',оформление:'documents',комиссия:'commission'}[key];
-   if(fee&&price&&['RUB','₽'].includes(price[2].toUpperCase())){fields[fee]=Number(price[1].replace(/ /g,'').replace(',','.'));continue;}
+   if(fee&&price&&(!price.currency||price.currency==='RUB')){fields[fee]=price.amount;continue;}
    const attr={кузов:'body',коробка:'gearbox',топливо:'fuel',привод:'drive',поколение:'generation',цвет:'color',комплектация:'trim'}[key];
    if(attr&&/^[\p{L}\d][\p{L}\d -]{0,40}$/u.test(value)&&!/\d[\d -]{8,}\d/.test(value)){fields[attr]=value;continue;}
-   if(key==='срок'&&/^(в наличии|\d{1,3}(?:\s*-\s*\d{1,3})?\s*(?:дней|дня|день))$/iu.test(value)){fields.term=value;continue;}
+   if(['срок','срок доставки','срок поставки'].includes(key)&&deliveryTermAnswer(value)){fields.term=deliveryTermAnswer(value);continue;}
    return null;
  }
  if(!['purchase','duty','recycling','logistics','delivery_to'].some(k=>k in fields))return null;
- const safe=[model,fields.years&&'Год: '+fields.years,fields.mileage!=null&&'Пробег: '+fields.mileage+' км',fields.purchase&&'Цена авто: '+fields.purchase+' '+fields.currency,fields.delivery_to&&'Пункт доставки: '+fields.delivery_to,fields.term&&'Срок: '+fields.term,...Object.entries({body:'Кузов',gearbox:'Коробка',fuel:'Топливо',drive:'Привод',generation:'Поколение',color:'Цвет',trim:'Комплектация',logistics:'Доставка, ₽',duty:'Пошлина, ₽',recycling:'Утильсбор, ₽',documents:'Оформление, ₽',commission:'Комиссия, ₽'}).filter(([key])=>fields[key]!=null).map(([key,label])=>label+': '+fields[key])].filter(Boolean).join('\n');
+ const safe=[model,fields.years&&'Год: '+fields.years,fields.mileage!=null&&'Пробег: '+fields.mileage+' км',fields.purchase&&'Цена авто: '+fields.purchase+(fields.currency?' '+fields.currency:''),fields.delivery_to&&'Пункт доставки: '+fields.delivery_to,fields.term&&'Срок: '+fields.term,...Object.entries({body:'Кузов',gearbox:'Коробка',fuel:'Топливо',drive:'Привод',generation:'Поколение',color:'Цвет',trim:'Комплектация',logistics:'Доставка, ₽',duty:'Пошлина, ₽',recycling:'Утильсбор, ₽',documents:'Оформление, ₽',commission:'Комиссия, ₽'}).filter(([key])=>fields[key]!=null).map(([key,label])=>label+': '+fields[key])].filter(Boolean).join('\n');
  return {text:safe,parsed:fields};
 }

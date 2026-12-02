@@ -153,7 +153,7 @@ begin
    end if;
    queued:=queued+1;
    insert into public.bot_messages(thread_id,actor_id,sanitized_text,redactions) values(tid,p_actor,item->>'text',coalesce(item->'redactions','[]')) returning id into mid;
-   insert into public.bot_outbox(chat_id,actor_id,thread_id,proposal_id,message_id,dedupe_key,body) values(dest,p_actor,tid,q.id,mid,case when q.action='reply_supplier' then 'reply:'||q.id end,jsonb_build_object('text',item->>'text','reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Открыть диалог','callback_data','thread:'||tid::text))))));
+   insert into public.bot_outbox(chat_id,actor_id,thread_id,proposal_id,message_id,dedupe_key,body) values(dest,p_actor,tid,q.id,mid,case when q.action='reply_supplier' then 'reply:'||q.id end,case when q.action='reply_supplier' then bot_question_body(r.model,r.created_at,item->>'text') else jsonb_build_object('text',item->>'text','reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Открыть диалог','callback_data','thread:'||tid::text))))) end);
   end loop;
   out:=out||jsonb_build_object('queued',queued);
  end if;
@@ -190,13 +190,33 @@ $$;
 revoke all on function public.bot_followup_reply(uuid,bigint),public.bot_pending_followup(uuid) from public,anon,authenticated;
 grant execute on function public.bot_followup_reply(uuid,bigint),public.bot_pending_followup(uuid) to service_role;
 
+create or replace function public.bot_dialog_date(p_when timestamptz, p_now timestamptz default now(), p_relative boolean default true)
+returns text language sql stable strict security invoker set search_path=public,pg_temp as $$
+ select case when p_relative and day=today then 'Сегодня' when p_relative and day=today-1 then 'Вчера'
+ else extract(day from day)::int||' '||(array['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'])[extract(month from day)::int]
+ ||case when day<(today-interval '1 year')::date then ' '||extract(year from day)::int else '' end end
+ from (select (p_when at time zone 'Europe/Moscow')::date as day,(p_now at time zone 'Europe/Moscow')::date as today) d
+$$;
+revoke all on function public.bot_dialog_date(timestamptz,timestamptz,boolean) from public,anon,authenticated;
+grant execute on function public.bot_dialog_date(timestamptz,timestamptz,boolean) to service_role;
+
+create or replace function public.bot_question_body(p_model text,p_created timestamptz,p_question text)
+returns jsonb language sql stable strict security invoker set search_path=public,pg_temp as $$
+ select jsonb_build_object('text','Пришло сообщение по заявке на '||p_model||' от '||bot_dialog_date(p_created,now(),false)||E'\n\n'||p_question,'question_text',p_question)
+$$;
+revoke all on function public.bot_question_body(text,timestamptz,text) from public,anon,authenticated;
+grant execute on function public.bot_question_body(text,timestamptz,text) to service_role;
+
 create or replace function public.bot_list_dialogs(p_actor bigint,p_page integer default 0)
 returns table(id uuid, model text, label text)
 language sql stable security invoker set search_path=public,pg_temp as $$
  select t.id,r.model,
-   case when a.role='supplier' then to_char(coalesce(first_send.created_at,r.created_at) at time zone 'Europe/Moscow','DD.MM.YYYY HH24:MI')||' МСК'||case when bot_pending_followup(t.id)='sent' then ' · ждут ответа' else '' end
+   case when a.role='supplier' then
+     (case when bot_pending_followup(t.id)='sent' then '⏳'
+       when exists(select 1 from bot_messages m where m.thread_id=t.id and m.actor_id=t.supplier_id) then '✅'
+       else '🆕' end)||' '||bot_dialog_date(coalesce(first_send.created_at,r.created_at))
         when s.company_id=a.company_id then s.name
-        else 'Поставщик · '||to_char(r.created_at at time zone 'Europe/Moscow','DD.MM.YYYY HH24:MI')||' МСК' end
+        else 'Поставщик · '||bot_dialog_date(r.created_at) end
  from app_users a join bot_threads t on
    (a.role='supplier' and t.supplier_id=a.tg_id) or
    (a.role in ('owner','admin','manager') and t.company_id=a.company_id)

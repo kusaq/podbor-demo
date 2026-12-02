@@ -262,6 +262,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .tabs{justify-content:space-around;gap:4px;background:var(--card);padding:8px 8px calc(8px + env(safe-area-inset-bottom))}.tab{width:auto;flex:1;min-height:48px;gap:5px}.tab span{position:static;width:auto;height:auto;clip:auto;overflow:visible;font-size:11px;line-height:1.2}.tab.on{color:var(--primary)}.inp{border-radius:8px}.chip{border-radius:4px}
 .client-row{display:flex;align-items:center;border-bottom:1px solid var(--border-soft)}.client-row:last-child{border:0}.client-row{background:var(--card)}.client-row>.li{flex:1;min-width:0;border:0;border-radius:0;background:transparent}.client-call{display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px;color:var(--primary);text-decoration:none;font-size:11px}.client-call[aria-disabled=true]{pointer-events:none;opacity:.4}.required{color:var(--destructive)}.call-result{color:var(--success);font-weight:600}
 .client-history{list-style:none;margin:0;padding:0}.client-history li{padding:14px 0;border-bottom:1px solid var(--border-soft);display:flex;flex-direction:column;gap:6px}.client-history li:last-child{border:0}.client-history p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.supplier-inbox h2{margin:0}.supplier-inbox .sup-sort{display:flex;align-items:center;justify-content:space-between;gap:12px}.sup-sort select{padding:9px;border-radius:8px;font:inherit;max-width:65%}.supplier-inbox .sup-request{text-align:left;width:100%;font:inherit;color:inherit;cursor:pointer}.supplier-inbox .sup-request:focus-visible{outline:2px solid var(--primary)}.supplier-inbox .sup-back{align-self:flex-start}.sup-msg{max-width:94%;align-self:flex-start;overflow-wrap:anywhere}.sup-msg.mine{align-self:flex-end;background:var(--primary-soft,#e3edf8)}.sup-msg small{color:var(--muted-foreground)}.sup-msg blockquote{margin:0;padding:5px 10px;border-left:3px solid #6c849d;white-space:pre-wrap}.sup-words{white-space:pre-wrap}
 </style>
 </head>
 <body>
@@ -450,6 +451,10 @@ function enterOnline() {
   S.screen = 'boot'; S.bootErr = ''; render();
   S.tg = TG.initDataUnsafe && TG.initDataUnsafe.user || null;
   call('me').then(function (j) {
+    if(j.me.role==='supplier'){
+      S.me=fromRow(j.me);S.role='supplier';S.screen='supplier';S.stack=[];
+      return loadSupplier(null);
+    }
     const connectCatalog=()=>window.VehicleCatalog?.connect(call,String(j.me.tg_id)+'/'+j.me.company_id);
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',connectCatalog,{once:true});else connectCatalog();
     S.me = fromRow(j.me); S.canRoute=!!j.me.supplier_routing; S.role = S.me.role; restoreDemoSettings(); applyMocks(j.mocks || []); loadRequests();
@@ -1139,9 +1144,57 @@ function vSettings() {
   return h + '</div>';
 }
 
+const supplierStatus={waiting:['Ждут ответа','warn'],new:['Новая','info'],answered:['Ответ отправлен','good'],closed:['Закрыта','muted']};
+const supplierSort={updated:'По обновлению',created:'По дате добавления',status:'По статусу'};
+const supplierView={sort:'updated',page:0,total:0,items:[],thread:null,detail:null,busy:false,error:'',ticket:0};
+const supplierDate=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'numeric',month:'short',year:'numeric'});
+function supplierBadge(key){
+  const [label,tone]=supplierStatus[key]||supplierStatus.new;
+  return chip(label,TONE[tone]);
+}
+async function loadSupplier(thread,page=0){
+  const v=supplierView,ticket=++v.ticket;
+  v.thread=thread||null;v.page=page;v.busy=true;v.error='';render();
+  try{
+    const j=await call(thread?'supplier.history':'supplier.requests',thread?{thread}:{sort:v.sort,page});
+    if(v.ticket!==ticket)return;
+    if(thread)v.detail=j;else{v.items=j.items;v.total=j.total;}
+  }catch(e){if(v.ticket===ticket)v.error=errText(e);}
+  finally{if(v.ticket===ticket){v.busy=false;render();}}
+}
+function supplierInbox(){
+  const v=supplierView;
+  const refresh='<button class="btn b-sm" data-a="supplierRefresh">Обновить</button>';
+  const chat='<button class="btn b-sec" data-a="logoutAll">Вернуться в чат с ботом</button>';
+  let h='<div class="scroll supplier-inbox" data-scroll-key="supplier-'+esc(v.thread||'list')+'">';
+  if(v.thread)h+='<button class="btn b-sm sup-back" data-a="supplierList">‹ Все заявки</button>';
+  if(v.busy)return h+'<p class="cm" role="status">Загружаем '+(v.thread?'переписку':'заявки')+'…</p></div>';
+  if(v.error)return h+'<section class="card" role="alert">'+esc(v.error)+refresh+'</section></div>';
+  if(v.thread){
+    const t=v.detail;
+    if(!t)return h+'</div>';
+    h+='<section class="card"><div class="row sb"><h2>'+esc(t.model)+'</h2>'+supplierBadge(t.status)+'</div><span class="cm">Заявка от '+supplierDate.format(new Date(t.created_at))+'</span></section>';
+    h+='<div class="row sb"><b>Переписка</b>'+refresh+'</div>';
+    for(const m of t.messages){
+      h+='<article class="card sup-msg '+(m.mine?'mine':'')+'"><div class="row sb"><b>'+(m.mine?'Вы':'Менеджер')+'</b><small>'+supplierDate.format(new Date(m.created_at))+'</small></div>';
+      if(m.question)h+='<blockquote>'+esc(m.question)+'</blockquote>';
+      h+='<div class="sup-words">'+esc(m.text)+'</div>'+(m.photos?'<small>Фото · '+Number(m.photos)+'</small>':'')+'</article>';
+    }
+    return h+chat+'</div>';
+  }
+  h+='<div class="row sb"><h2>Мои заявки</h2>'+refresh+'</div><label class="sup-sort">Сортировка <select id="supplierSort">'+
+    Object.entries(supplierSort).map(([k,label])=>'<option value="'+k+'" '+(k===v.sort?'selected':'')+'>'+label+'</option>').join('')+'</select></label>';
+  if(!v.items.length)h+='<section class="card"><b>Заявок пока нет</b><span class="cm">Здесь появятся запросы, которые менеджер отправит вам.</span></section>';
+  for(const t of v.items){
+    h+='<button class="card sup-request" data-a="supplierDetail" data-v="'+esc(t.id)+'"><div class="row sb"><strong>'+esc(t.model)+'</strong>'+supplierBadge(t.status)+'</div><span class="cm">Добавлена '+supplierDate.format(new Date(t.created_at))+' · Обновлена '+supplierDate.format(new Date(t.updated_at))+'</span></button>';
+  }
+  if(v.total>20)h+='<div class="row sb"><button class="btn b-sm" data-a="supplierPage" data-v="'+(v.page-1)+'" '+(!v.page?'disabled':'')+'>Назад</button><span>'+(v.page+1)+' / '+Math.ceil(v.total/20)+'</span><button class="btn b-sm" data-a="supplierPage" data-v="'+(v.page+1)+'" '+((v.page+1)*20>=v.total?'disabled':'')+'>Дальше</button></div>';
+  return h+chat+'</div>';
+}
+
 function vSupplier() {
   if (online() && S.me && S.me.role === 'supplier') {
-    return '<div class="scroll"><section class="card"><h2>Ответить на запрос</h2><p class="cm">В чате нажмите «Ответить» на сообщение с нужной машиной. Пришлите текст или голосовое до двух минут.</p><button class="btn b-pri" data-a="logoutAll">Вернуться в чат с ботом</button></section><section class="card"><b>Если есть машина</b><p class="cm">Укажите цену, валюту, срок и входит ли доставка. Фото одной машины можно прислать альбомом.</p><p class="cm">Если машины нет, так и напишите в ответ.</p></section></div>';
+    return supplierInbox();
   }
   var h = '<div class="scroll" style="background:var(--muted-2);gap:10px;padding-top:12px"><div class="card"><b>Демосценарий поставщика</b><span class="cm">Запросы и ответы здесь примерные. Сообщения ботом не отправляются.</span></div>' +
     '<div class="bubble" style="background:var(--card);align-self:flex-start;opacity:.8">Запрос З-5817 Kia Sorento ждёт ответа 2 ч</div>' +
@@ -1360,6 +1413,10 @@ var A = {
     if(S.role==='supplier'&&isAdmin())S.role='manager';
     set({screen:'reply',stack:['list','card'],showExamples:true,requestKey:'camry',sel:'p7',supArrived:Math.max(1,S.supArrived)});
   },
+  supplierDetail:function(id){return loadSupplier(id,supplierView.page);},
+  supplierList:function(){return loadSupplier(null,supplierView.page);},
+  supplierRefresh:function(){return loadSupplier(supplierView.thread,supplierView.page);},
+  supplierPage:function(page){return loadSupplier(null,Number(page));},
   openSupplier: function () { set({ screen: 'supplier', stack: [], supStep: 0 }); },
   toLogin: function () { if (online()) return A.logoutAll(); S.me = null; S.demoAdmin = false; set({ screen: 'login', stack: [], loginStep: 0, code: '' }); },
   logoutAll: function () { if (online()) { if (TG.close) TG.close(); else say('Закройте приложение крестиком в Telegram'); return; } S.me = null; S.demoAdmin = false; set({ screen: 'login', stack: [], loginStep: 0, code: '' }); },
@@ -1596,7 +1653,7 @@ app.addEventListener('submit',async function(event){
  try{if(await window.PodborLots.saveCall(form,S.callListings,r.crmId,call)){await loadCallGroup();say('Звонок сохранён');}}catch(e){say(errText(e));}finally{S.callSaving=false;button.disabled=false;}
 });
 app.addEventListener('click',function(e){var link=e.target.closest('[data-customer-call]');if(!link)return;if(S.crmStatusBusy||link.getAttribute('aria-disabled')==='true'){e.preventDefault();return}var key=link.dataset.customerCall;if(!clientRequest(key)||!clientRequest(key).crmId){say('История звонков доступна в рабочих заявках CRM');return}var opening=S.screen==='clientRecord'&&S.clientKey===key?loadClientRecord(key):A.openClient(key);opening.then(function(){if(S.clientError||S.clientKey!==key||S.clientBusy||S.screen!=='clientRecord')return;scrollPositions['status:'+key]=0;A.openStatus(key);S.contactMode=true;S.contactToken=crypto.randomUUID();S.contactResult='';S.contactNote='';S.contactNext='';S.contactError='';render();});});
-app.addEventListener('change', function (e) { if(e.target.id==='requestSort'){S.crmSort=e.target.value==='created'?'created':'updated';loadCrmRequests().then(render).catch(err=>say(errText(err)));return;} if (e.target.id === 'letterhead') uploadLetterhead(e.target.files && e.target.files[0]); });
+app.addEventListener('change', function (e) { if(e.target.id==='supplierSort'){supplierView.sort=e.target.value;loadSupplier(null,0);return;} if(e.target.id==='requestSort'){S.crmSort=e.target.value==='created'?'created':'updated';loadCrmRequests().then(render).catch(err=>say(errText(err)));return;} if (e.target.id === 'letterhead') uploadLetterhead(e.target.files && e.target.files[0]); });
 app.addEventListener('vehicle-picked',function(e){if(e.target.id==='fm'){S.fCatalogModel=e.target.value;S.fBrand=e.detail.make;if(document.getElementById('fbrand'))document.getElementById('fbrand').value=S.fBrand;}});
 app.addEventListener('input', function (e) {
   if(e.target.id==='fm'&&S.fCatalogModel&&e.target.value!==S.fCatalogModel){S.fBrand='';S.fCatalogModel='';if(document.getElementById('fbrand'))document.getElementById('fbrand').value='';}

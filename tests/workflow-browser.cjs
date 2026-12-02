@@ -187,13 +187,13 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
 
  const jpeg=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=320;canvas.height=160;const g=canvas.getContext('2d');g.fillStyle='#eee';g.fillRect(0,0,320,160);g.fillStyle='#225';g.font='20px sans-serif';g.fillText('Тестовое фото · Camry',30,86);return canvas.toDataURL('image/jpeg').split(',')[1];});
  bot.photo(Buffer.from(jpeg,'base64'));
- await bot.send(supplier,{reply_to_message:{message_id:original.message_id},caption:'Год: 2022\nПробег: 38000 км\nЦена: 1800000 JPY\nПоколение: XV70\nДоставка: 50000 RUB\nТаможня: 80000 RUB\nУтильсбор: 0 RUB\nКуда: Казань\nСрок: 45 дней',photo:[{width:320,height:160,file_size:Buffer.from(jpeg,'base64').length,file_id:'car'}]});
+ await bot.send(supplier,{reply_to_message:{message_id:original.message_id},caption:'Год: 2022\nПробег: 38000 км\nЦена: 1800000 JPY\nПоколение: XV70\nДоставка: 50тыс\nТаможня: 80000 RUB\nУтильсбор: 0 RUB\nКуда: Казань\nСрок: 45 дней',photo:[{width:320,height:160,file_size:Buffer.from(jpeg,'base64').length,file_id:'car'}]});
  assert.equal(dbRead("select to_jsonb(count(*)) from bot_messages where thread_id=:'tid' and actor_id=:'supplier'",{tid,supplier}),0);
  await bot.click(supplier,keys(last(supplier)).find(b=>b.text==='Передать обновление менеджеру').callback_data);
  await managerPhone.locator('[data-a="back"]').first().click();await managerPhone.getByText('Ответили 1 из 1',{exact:true}).waitFor();await managerPhone.getByRole('button',{name:'Посмотреть ответы'}).click();await managerPhone.locator('.wf-inbox [data-flow="use"]').waitFor();await shot(managerPhone,'request-reply.png');
  const ack=bot.messages.find(m=>String(m.chat_id)===String(supplier)&&m.text.includes('Обновление передано менеджеру'));assert(ack);
- await bot.click(supplier,ack.reply_markup.inline_keyboard[0][0].callback_data);
- await bot.send(supplier,{reply_to_message:{message_id:last(supplier).message_id},media_group_id:'added-photos',photo:[{width:320,height:160,file_size:Buffer.from(jpeg,'base64').length,file_id:'car'}]});
+ assert.deepEqual(keys(ack).map(b=>b.text),['Вернуться в меню']);assert.match(ack.text,/фото.*ответом/);await bot.click(supplier,'nav:home');
+ await bot.send(supplier,{reply_to_message:{message_id:ack.message_id},media_group_id:'added-photos',photo:[{width:320,height:160,file_size:Buffer.from(jpeg,'base64').length,file_id:'car'}]});
  await bot.send(supplier,{media_group_id:'added-photos',photo:[{width:320,height:160,file_size:Buffer.from(jpeg,'base64').length,file_id:'car'}]});
  assert.equal(dbRead("select to_jsonb(count(distinct f.message_id)) from supplier_photos f join bot_messages m on m.id=f.message_id where m.thread_id=:'tid';",{tid}),1);
  assert.equal(dbRead("select to_jsonb(count(*)) from supplier_photos f join bot_messages m on m.id=f.message_id where m.thread_id=:'tid';",{tid}),3);
@@ -206,17 +206,19 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  rpc('bot_read_finish',{p_job:update.job_id,p_lease:update.lease,p_summary:'Срок теперь 90 дней.',p_fields:{kind:'clarification'}});
  await bot.drain();
  const sendUpdate=keys(last(supplier)).find(b=>b.text==='Передать обновление менеджеру');
- assert(sendUpdate);assert(!bot.messages.some(m=>String(m.chat_id)===String(manager)&&m.text?.includes('Срок теперь 90 дней.')));
+ assert(sendUpdate);assert(!bot.messages.some(m=>String(m.chat_id)===String(manager)&&m.text?.includes('Срок теперь 90 дней')));
  await managerDesk.locator('[data-wf="reply"]').fill('Уточните срок поставки');await managerDesk.getByRole('button',{name:'Отправить поставщику'}).click();await managerDesk.locator('.wf-log').getByText('Уточните срок поставки',{exact:true}).waitFor();
  // Exercise the real receiver and CRM projection. Supply the recognizer result at its boundary.
  await bot.drain();
  const question=bot.messages.findLast(m=>String(m.chat_id)===String(supplier)&&m.text.includes('Уточните срок поставки'));
+ assert.match(question.text,/^Пришло сообщение по заявке на Toyota Camry от \d+ \p{L}+/u);
+ assert.equal(question.text.slice(question.entities[0].offset,question.entities[0].offset+question.entities[0].length),'Уточните срок поставки');assert.equal(question.entities[0].type,'blockquote');
  assert.match(question.text,/Смахните это сообщение для ответа/);assert.deepEqual(keys(question),[]);const answerPrompt=question;
  assert.equal(rpc('crm_workflow',{p_actor:manager,p_action:'delivery',p:{request_id:rid}}).threads.find(t=>t.id===tid).followup,'sent');
  await managerDesk.getByRole('button',{name:'Обновить ответы'}).click();await managerDesk.locator('.wf-inbox').getByRole('heading',{name:'Ждём ответ на вопрос',exact:true}).waitFor();
 
  await bot.click(supplier,sendUpdate.callback_data);
- const delayed=bot.messages.findLast(m=>String(m.chat_id)===String(manager)&&m.text?.includes('Срок теперь 90 дней.'));
+ const delayed=bot.messages.findLast(m=>String(m.chat_id)===String(manager)&&m.text?.includes('Срок теперь 90 дней'));
  assert(delayed?.text.startsWith('Обновление по заявке'));
  assert.equal(rpc('crm_workflow',{p_actor:manager,p_action:'delivery',p:{request_id:rid}}).threads.find(t=>t.id===tid).followup,'sent');
  await managerDesk.locator('[data-wf="reply"]').fill('Какой пробег?');await managerDesk.getByRole('button',{name:'Отправить поставщику'}).click();await managerDesk.locator('.wf-log').getByText('Какой пробег?',{exact:true}).waitFor();await bot.drain();
@@ -224,6 +226,7 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  await bot.send(supplier,{text:'90 дней'});assert.match(last(supplier).text,/смахните его для ответа/);
  await bot.send(supplier,{reply_to_message:{message_id:answerPrompt.message_id},voice:{file_id:'fixture-voice',duration:4}});
  const voice=rpc('bot_read_claim',{p_company:company});assert.equal(voice.kind,'voice');assert.equal(voice.question,'Уточните срок поставки');
+ sql("update bot_jobs set transcript='Около трёх недель.' where id=:'id'",{id:voice.job_id},true);
  rpc('bot_read_finish',{p_job:voice.job_id,p_lease:voice.lease,p_summary:'Около трёх недель.',p_fields:{kind:'clarification'}});
  await bot.drain();await bot.click(supplier,keys(last(supplier)).find(b=>b.text==='Отправить ответ менеджеру').callback_data);
  await managerDesk.getByRole('button',{name:'Обновить ответы'}).click();
@@ -231,10 +234,15 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  assert(push?.text.includes('Около трёх недель.'));assert.equal(new URL(keys(push)[0].web_app.url).searchParams.get('thread'),tid);
  assert.equal(rpc('crm_workflow',{p_actor:manager,p_action:'delivery',p:{request_id:rid}}).threads.find(t=>t.id===tid).followup,'sent');
  await bot.send(supplier,{reply_to_message:{message_id:otherQuestion.message_id},text:'38 тысяч км'});
- const secondAnswer=rpc('bot_read_claim',{p_company:company});assert.equal(secondAnswer.question,'Какой пробег?');
- rpc('bot_read_finish',{p_job:secondAnswer.job_id,p_lease:secondAnswer.lease,p_summary:'38 тысяч км.',p_fields:{kind:'clarification'}});
  await bot.drain();await bot.click(supplier,keys(last(supplier)).find(b=>b.text==='Отправить ответ менеджеру').callback_data);
  assert.equal(rpc('crm_workflow',{p_actor:manager,p_action:'delivery',p:{request_id:rid}}).threads.find(t=>t.id===tid).followup,null);
+ await supplierMini.reload();await supplierMini.locator('#supplierSort').selectOption('status');
+ await supplierMini.getByRole('button',{name:/Toyota Camry/}).first().click();
+ await supplierMini.locator('.sup-words').filter({hasText:/^38 тысяч км$/}).waitFor();
+ assert(await supplierMini.locator('blockquote').getByText('Какой пробег?',{exact:true}).count());
+ await supplierMini.getByRole('button',{name:'Все заявки',exact:false}).click();
+ await supplierMini.locator('#supplierSort').selectOption('created');await supplierMini.getByRole('button',{name:/Toyota Camry/}).first().waitFor();
+
  const received=managerDesk.locator('.wf-message').filter({hasText:'Около трёх недель.'});
  await received.getByText('Поставщик · голосовое',{exact:false}).waitFor();
  assert.equal(await received.getByRole('button',{name:'Проверить и рассчитать'}).count(),0);
@@ -375,7 +383,7 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  assert.equal(keys(last(manager))[0].callback_data,'request:'+byCreated[0]);
  await bot.send(supplier,{text:'/threads'});
  const currentDialog=keys(last(supplier)).find(b=>b.callback_data==='thread:'+tid);
- assert.match(currentDialog.text,/^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2} МСК · /);assert(!currentDialog.text.includes('№'));
+ assert.match(currentDialog.text,/^(?:🆕|⏳|✅) Сегодня · /);assert(!currentDialog.text.includes('№'));
  console.log('PASS manager ordering in both workspaces and Telegram, dated supplier callbacks');
  // Replay a supplier answering only the delivery-time question. Exercise real
  // Telegram callbacks and persisted drafts with the local transport and database.
@@ -384,7 +392,7 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  await bot.click(supplier,'thread:'+roverThread);
  const roverDialog=last(supplier);
  const roverQuote='Год: 2025\nПробег: 350 км\nЦвет: Серый\nЦена авто: 17000000 RUB\nКуда: Казань\nДоставка: 400000 RUB\nПошлина: 3500000 RUB\nУтильсбор: 3500000 RUB';
- const roverMessages=()=>dbRead("select coalesce(jsonb_agg(parsed order by created_at),'[]') from bot_messages where thread_id=:'roverThread' and actor_id=:'supplier'",{roverThread,supplier});
+ const roverMessages=()=>dbRead("select coalesce(jsonb_agg(parsed order by created_at),'[]') from bot_messages where thread_id=:'roverThread' and actor_id=:'supplier' and parsed->>'kind'='quote'",{roverThread,supplier});
  await bot.send(supplier,{reply_to_message:{message_id:roverDialog.message_id},text:roverQuote});
  const missingTerm=last(supplier);
  assert.match(missingTerm.text,/Какой срок поставки/);
@@ -400,6 +408,18 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  await bot.click(supplier,sendQuote.callback_data);await bot.click(supplier,sendQuote.callback_data);
  const [savedQuote]=roverMessages();assert.equal(roverMessages().length,1);
  assert.deepEqual(savedQuote,{kind:'quote',model:'Range Rover',years:'2025',mileage:350,color:'Серый',purchase:17000000,currency:'RUB',delivery_to:'Казань',logistics:400000,duty:3500000,recycling:3500000,term:'примерно месяц',input_kind:'text'});
+ await supplierMini.reload();await supplierMini.locator('#supplierSort').selectOption('updated');await supplierMini.getByRole('button',{name:/Range Rover/}).waitFor();await shot(supplierMini,'supplier-requests.png');
+ await supplierMini.getByRole('button',{name:/Range Rover/}).click();await supplierMini.locator('.sup-words').filter({hasText:'17000000 RUB'}).waitFor();await shot(supplierMini,'supplier-history.png');
+ for(const [id,thread] of [[supplier,randomUUID()],[second,roverThread]]){
+   const denied=await serve(new Request(home+'functions/v1/api',{method:'POST',body:JSON.stringify({initData:localInit(id),action:'supplier.history',payload:{thread}})}));
+   assert.equal(denied.status,404);assert.equal((await denied.json()).error,'crm_not_found');
+ }
+ rpc('crm_workflow',{p_actor:manager,p_action:'reply',p:{request_id:roverId,thread_id:roverThread,text:'А что по цене?',token:randomUUID()}});
+ await bot.drain();const askPrice=last(supplier);assert.match(askPrice.text,/А что по цене/);
+ await bot.send(supplier,{reply_to_message:{message_id:askPrice.message_id},text:'Цену ж указывал в заявке'});
+ await bot.click(supplier,keys(last(supplier)).find(b=>b.text==='Отправить ответ менеджеру').callback_data);
+ const actualPrice=last(manager).text;assert.match(actualPrice,/Ответ поставщика\s+Цену ж указывал в заявке/);assert.match(actualPrice,/Ранее в этой заявке: цена автомобиля 17 000 000 ₽/);
+ await supplierMini.getByRole('button',{name:'Обновить'}).click();await supplierMini.locator('.sup-words').filter({hasText:'Цену ж указывал в заявке'}).waitFor();await shot(supplierMini,'supplier-conversation.png');
  await bot.send(supplier,{reply_to_message:{message_id:roverDialog.message_id},text:roverQuote});
  const skipCurrent=keys(last(supplier)).find(b=>b.text==='Пропустить');
  await bot.click(supplier,skipCurrent.callback_data);const skipped=last(supplier);assert.match(skipped.text,/Срок пропущен/);

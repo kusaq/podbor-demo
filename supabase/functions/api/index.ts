@@ -201,6 +201,14 @@ Deno.serve(async (req) => {
   }
   const newQuote=action==='backend.option.save'?p.input:action==='workflow.option.fromReply'?p.option?.input:null;
   if((action==='workflow.listing.call'||newQuote?.vehicle)&&!await hasManagerSchema())return json({error:'backend_update_pending'},503);
+  if (action==='supplier.requests' || action==='supplier.history') {
+    if(me.role!=='supplier')return json({error:'crm_forbidden'},403);
+    const sort=p.sort??'updated',page=p.page??0,detail=action==='supplier.history';
+    if(!['status','created','updated'].includes(sort)||!Number.isSafeInteger(page)||page<0||page>100000||
+       detail && (typeof p.thread!=='string'||!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(p.thread)))return json({error:'backend_bad_data'},400);
+    const out=await db.rpc('workflow_supplier_cabinet',{p_actor:myId,p_sort:sort,p_page:page,p_thread:detail?p.thread:null});
+    return out.error?crmError(out.error):json(out.data);
+  }
   if (action?.startsWith('workflow.')) {
     if (!['admin','owner','manager'].includes(me.role)) return json({error:'crm_forbidden'},403);
     const op=action.slice(9);
@@ -359,6 +367,7 @@ Deno.serve(async (req) => {
   }
 
   if (action === "me") {
+    if(me.role==="supplier")return json({me,mocks:[]});
     const mocks = await db.from("mocks").select("id, kind, data").order("created_at");
     if (mocks.error) {
       console.error("mocks lookup failed", { code: mocks.error.code, message: mocks.error.message });

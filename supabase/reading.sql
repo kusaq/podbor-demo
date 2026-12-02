@@ -201,6 +201,26 @@ end $$;
 revoke all on function public.bot_read_card(public.bot_readings,text,boolean) from public,anon,authenticated;
 grant execute on function public.bot_read_card(public.bot_readings,text,boolean) to service_role;
 
+-- Use the supplier's own words for the conversation. Parsed fields remain available for costing.
+create or replace function public.bot_supplier_words(d public.bot_readings)
+returns text language sql stable security invoker set search_path=public,pg_temp as $$
+ with recursive chain as (
+   select d.job_id as job_id,d.parent_job as parent_job,0 as depth
+   union all select prev.job_id,prev.parent_job,c.depth+1 from chain c join bot_readings prev
+    on prev.job_id=c.parent_job and prev.actor_id=d.actor_id and prev.root_job=d.root_job and prev.thread_id=d.thread_id
+ ), parts as (
+   select depth,coalesce(nullif(j.payload#>>'{message,text}',''),nullif(j.payload#>>'{message,caption}',''),nullif(j.transcript,''),
+     case when j.payload->'message'?'voice' then 'Голосовое сообщение (расшифровка недоступна).' end) as words
+   from chain join bot_jobs j on j.id=chain.job_id and j.actor_id=d.actor_id
+ )
+ select replace(regexp_replace(string_agg(words,E'\n\nДополнение\n' order by depth desc),
+   '(https?://\S+|www\.\S+|t\.me/\S+|[[:alnum:]._%+-]+@[[:alnum:].-]+|@[[:alnum:]_]+|\+[0-9][0-9 ()-]{8,}[0-9]|\m[78]([ ()-]*[0-9]){10}\M)',
+   '[контакт скрыт]','gi'),case when length(u.name)>=3 then u.name else chr(1) end,'[имя скрыто]')
+ from parts join app_users u on u.tg_id=d.actor_id group by u.name
+$$;
+revoke all on function public.bot_supplier_words(public.bot_readings) from public,anon,authenticated;
+grant execute on function public.bot_supplier_words(public.bot_readings) to service_role;
+
 create or replace function public.bot_read_finish(p_job bigint,p_lease uuid,p_summary text,p_fields jsonb,p_question text default '')
 returns uuid language plpgsql security invoker set search_path=public,pg_temp as $$
 declare d bot_readings; facts jsonb; msg text; voice_text text; prompt text; missing text; lead boolean; stalled boolean; previous bot_readings; card jsonb;
@@ -259,7 +279,7 @@ begin
  if nullif(trim(voice_text),'') is not null then
   msg:=msg||E'\n\nРасшифровка\n'||left(voice_text,600)||case when length(voice_text)>600 then '…' else '' end;
  end if;
- if not lead and not stalled then msg:=msg||E'\n\n'||p_summary; end if;
+ if not lead and not stalled then msg:=msg||E'\n\nМенеджер получит\n'||coalesce(bot_supplier_words(d),'Фото автомобиля'); end if;
  if bot_read_lines(facts)<>'' then msg:=msg||E'\n\n'||bot_read_lines(facts); end if;
  if stalled then
   msg:=msg||E'\n\nНе удалось разобрать уточнение. '||case
@@ -338,7 +358,7 @@ begin
    return;
   end if;
   select payload->'message' into strict m from bot_jobs where id=d.root_job;
-  receipt:=workflow_receive(p_actor,d.thread_id,d.root_job,coalesce(m->>'media_group_id',case when d.jpeg is not null then 'image:'||d.root_job end),d.summary,
+  receipt:=workflow_receive(p_actor,d.thread_id,d.root_job,coalesce(m->>'media_group_id',case when d.jpeg is not null then 'image:'||d.root_job end),coalesce(bot_supplier_words(d),'Фото автомобиля'),
     d.fields||jsonb_build_object('input_kind',case when m?'voice' then 'voice' else 'text' end),d.jpeg);
   update bot_readings set state='confirmed',jpeg=null where job_id=d.job_id;
   for photo in select * from bot_read_photos where root_job=d.root_job order by job_id loop
@@ -346,7 +366,9 @@ begin
   end loop;
   delete from bot_read_photos where root_job=d.root_job;
   note:=case when bot_read_question(d) is not null then 'Ответ на вопрос отправлен менеджеру.' else 'Обновление передано менеджеру в этой заявке.' end;
-  kb:=jsonb_build_object('reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Добавить фото','callback_data','addpic:'||(receipt->>'id'))))));
+  note:=note||E'\n\nЧтобы добавить фото, пришлите его ответом на это сообщение.';
+  kb:=jsonb_build_object('input_target',jsonb_build_object('kind','photo','photo',receipt->>'id'),
+   'reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Вернуться в меню','callback_data','nav:home')))));
  else note:='Пришлите уточнение и проверьте обновлённый разбор.';
  end if;
  insert into bot_outbox(chat_id,actor_id,scope_company_id,thread_id,dedupe_key,body) values(p_actor,p_actor,d.company_id,d.thread_id,'reading:click:'||p_job,jsonb_build_object('text',note)||kb);

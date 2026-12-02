@@ -368,7 +368,7 @@ grant execute on function public.supplier_quote_missing(jsonb) to service_role;
 
 create or replace function public.workflow_receive(p_actor bigint,p_thread uuid,p_job bigint,p_album text,p_text text,p_parsed jsonb,p_jpeg text)
 returns jsonb language plpgsql security invoker set search_path=public,pg_temp as $$
-declare t bot_threads; m bot_messages; manager bigint; group_key text:=nullif(p_album,''); inbound jsonb; prior bot_messages; q record; car_name text;
+declare t bot_threads; m bot_messages; manager bigint; group_key text:=nullif(p_album,''); inbound jsonb; prior bot_messages; q record; car_name text; price_note text; alert_text text;
 begin
  perform bot_thread_access(p_actor,p_thread);
  select * into strict t from bot_threads where id=p_thread and supplier_id=p_actor for update;
@@ -381,7 +381,7 @@ begin
   if prior.sanitized_text='' and prior.option_id is null then group_key:=prior.album; end if;
  end if;
  if p_parsed->>'kind'='quote' and supplier_quote_missing(p_parsed) is not null then raise exception 'supplier_quote_incomplete'; end if;
- if length(p_text)>4000 or length(group_key)>100 then raise exception 'backend_bad_data'; end if;
+ if length(p_text)>12500 or length(group_key)>100 then raise exception 'backend_bad_data'; end if;
  select * into m from bot_messages where actor_id=p_actor and (job_id=p_job or album=group_key) for update;
  if found and m.thread_id<>p_thread then raise exception 'crm_conflict'; end if;
  -- Telegram may omit the reply header on subsequent photos in one album.
@@ -417,8 +417,19 @@ begin
  select * into q from bot_followup_reply(t.id,m.job_id);
  if q.author is not null and exists(select 1 from app_users u where u.tg_id=q.author and u.active and u.company_id=t.company_id and (u.role in ('owner','admin') or u.role='manager' and u.tg_id=manager)) then manager:=q.author; end if;
  if manager is not null and (q.question_id is not null or not (select (operations->'muted_events') ? 'reply' from app_companies where id=t.company_id)) then
+  if q.question_text ~* 'цен|стоимост|сколько' and m.sanitized_text ~* '(указ|писал|написан|выше|в заявке|в предложении|сообщал)' then
+   -- Only when the referenced price is unambiguous in this supplier's earlier confirmed offers.
+   select case when count(*)=1 then E'\n\nРанее в этой заявке: цена автомобиля '||
+      replace(to_char(trunc(min(amount)),'FM999G999G999G999G990'),',',' ')||case when min(amount)<>trunc(min(amount)) then ','||split_part(trim_scale(min(amount))::text,'.',2) else '' end||' '||case min(currency) when 'RUB' then '₽' else min(currency) end||'.' end into price_note
+   from (select distinct (old.parsed->>'purchase')::numeric as amount,old.parsed->>'currency' as currency from bot_messages old
+    where old.thread_id=t.id and old.actor_id=p_actor and old.id<>m.id and old.created_at<=m.created_at and old.parsed->>'kind'='quote'
+      and jsonb_typeof(old.parsed->'purchase')='number' and old.parsed->>'currency' in ('RUB','USD','EUR','JPY','CNY')) prices;
+  end if;
+  alert_text:=case when q.question_id is not null then 'Ответ на вопрос · '||car_name||E'\n\nВопрос менеджера\n'||left(q.question_text,500)||E'\n\nОтвет поставщика\n'
+   else 'Обновление по заявке · '||car_name||E'\n\n' end||coalesce(nullif(m.sanitized_text,''),'Получены фотографии автомобиля.')||coalesce(price_note,'');
+  if length(alert_text)>3900 then alert_text:=left(alert_text,3800)||E'\n\nПолный текст в переписке заявки.'; end if;
   insert into bot_outbox(chat_id,actor_id,thread_id,request_id,dedupe_key,body) values(manager,p_actor,t.id,t.request_id,'received:'||m.id,
-   jsonb_build_object('direct_reply',q.question_id is not null,'text',case when q.question_id is not null then 'Ответ на вопрос · ' else 'Обновление по заявке · ' end||car_name||E'\n'||coalesce(nullif(m.sanitized_text,''),'Получены фотографии. Откройте подбор в CRM.'),
+   jsonb_build_object('direct_reply',q.question_id is not null,'text',alert_text,
     'reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Открыть диалог','callback_data','thread:'||t.id)))))) on conflict(dedupe_key) do nothing;
  end if;
  return jsonb_build_object('id',m.id,'thread_id',t.id);
@@ -612,7 +623,7 @@ begin
   k:='reply:'||p_actor||':'||(p->>'token')::uuid;
   if exists(select 1 from bot_outbox b join bot_messages bm on bm.id=b.message_id where b.dedupe_key=k and (b.thread_id<>t.id or bm.sanitized_text<>trim(p->>'text'))) then raise exception 'crm_conflict'; end if;
   insert into bot_outbox(chat_id,actor_id,thread_id,dedupe_key,body) values(t.supplier_id,p_actor,t.id,k,
-   jsonb_build_object('text','Менеджер ждёт ответа · '||r.model||E'\n\n'||body,'reply_markup',jsonb_build_object('force_reply',true,'input_field_placeholder','Ответ на вопрос менеджера'))) on conflict(dedupe_key) do nothing;
+   bot_question_body(r.model,r.created_at,body)) on conflict(dedupe_key) do nothing;
   if found then
    insert into bot_messages(thread_id,actor_id,sanitized_text) values(t.id,p_actor,body) returning * into m;
    update bot_outbox set message_id=m.id where dedupe_key=k;
@@ -768,3 +779,37 @@ create or replace function public.workflow_queue_due() returns void language sql
 $$;
 revoke all on function public.workflow_start_sources(),public.workflow_dispatch(bigint,uuid,text,text,text),public.workflow_create(bigint,uuid,jsonb,jsonb),public.workflow_receive(bigint,uuid,bigint,text,text,jsonb,text),public.crm_workflow(bigint,text,jsonb),public.workflow_claim_sources(),public.workflow_sent_clock(),public.workflow_contact_due(),public.workflow_queue_due() from public,anon,authenticated;
 grant execute on function public.workflow_start_sources(),public.workflow_dispatch(bigint,uuid,text,text,text),public.workflow_create(bigint,uuid,jsonb,jsonb),public.workflow_receive(bigint,uuid,bigint,text,text,jsonb,text),public.crm_workflow(bigint,text,jsonb),public.workflow_claim_sources(),public.workflow_sent_clock(),public.workflow_contact_due(),public.workflow_queue_due() to service_role;
+
+-- Show only correspondence delivered to this supplier, including completed requests.
+create or replace function public.workflow_supplier_cabinet(p_actor bigint,p_sort text default 'updated',p_page integer default 0,p_thread uuid default null)
+returns jsonb language plpgsql stable security invoker set search_path=public,pg_temp as $$
+declare result jsonb;
+begin
+ if not exists(select 1 from app_users where tg_id=p_actor and active and role='supplier') then raise exception 'crm_forbidden'; end if;
+ if p_sort not in ('status','created','updated') or p_page not between 0 and 100000 then raise exception 'backend_bad_data'; end if;
+ with conversations as (
+   select t.id,r.model,r.created_at,coalesce(max(m.created_at),r.created_at) updated_at,
+    case when r.archived_at is not null or r.status in ('won','lost') then 'closed'
+     when bot_pending_followup(t.id)='sent' then 'waiting'
+     when bool_or(m.actor_id=p_actor) then 'answered' else 'new' end as status
+   from bot_threads t join crm_requests r on r.id=t.request_id and r.company_id=t.company_id
+   join bot_messages m on m.thread_id=t.id and (m.actor_id=p_actor or exists
+    (select 1 from bot_outbox b where b.message_id=m.id and b.thread_id=t.id and b.chat_id=p_actor and b.state='sent'))
+   where t.supplier_id=p_actor and (p_thread is null or t.id=p_thread)
+   group by t.id,r.id
+ ), page as (
+   select * from conversations order by case when p_sort='status' then case status when 'waiting' then 1 when 'new' then 2 when 'answered' then 3 else 4 end end,
+   case when p_sort='created' then created_at else updated_at end desc,id limit 20 offset case when p_thread is null then 20*p_page else 0 end
+ )
+ select jsonb_build_object('total',(select count(*) from conversations),'items',coalesce(jsonb_agg(to_jsonb(page)),'[]')) into result from page;
+ if p_thread is null then return result; end if;
+ if result->>'total'='0' then raise exception 'crm_not_found'; end if;
+ return (result#>'{items,0}')||jsonb_build_object('messages',coalesce((select jsonb_agg(jsonb_build_object(
+   'id',m.id,'mine',m.actor_id=p_actor,'text',coalesce((select bot_supplier_words(d) from bot_readings d where d.root_job=m.job_id and d.thread_id=p_thread and d.actor_id=p_actor and d.state='confirmed' order by d.job_id desc limit 1),m.sanitized_text),'created_at',m.created_at,
+   'photos',(select count(*) from supplier_photos f where f.message_id=m.id),
+   'question',case when m.actor_id=p_actor then (select question_text from bot_followup_reply(p_thread,m.job_id)) end
+ ) order by m.created_at,m.job_id nulls first,m.id) from bot_messages m where m.thread_id=p_thread and
+   (m.actor_id=p_actor or exists(select 1 from bot_outbox b where b.thread_id=p_thread and b.message_id=m.id and b.chat_id=p_actor and b.state='sent'))),'[]'));
+end $$;
+revoke all on function public.workflow_supplier_cabinet(bigint,text,integer,uuid) from public,anon,authenticated;
+grant execute on function public.workflow_supplier_cabinet(bigint,text,integer,uuid) to service_role;
