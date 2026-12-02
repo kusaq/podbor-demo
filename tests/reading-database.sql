@@ -13,7 +13,7 @@ begin
  insert into crm_requests(company_id,created_by,assigned_to,client_name,phone,model,budget,consent_at)
  values(co,84531,84531,'Fixture','70000000000','Toyota Camry',3000000,now()) returning id into rid;
  insert into bot_threads(company_id,request_id,supplier_id) values(co,rid,84532) returning id into th;
- for x in 87101..87114 loop
+ for x in 87101..87116 loop
   actor:=case when x<=87106 then 84531 else 84532 end;
   raw:=case x when 87101 then 'Хочу XC90 до трёх миллионов' when 87103 then 'до трёх с половиной, серую, с полным приводом'
    when 87107 then 'Есть за два миллиона четыреста пятьдесят, доставка отдельно, пятьдесят тысяч рублей'
@@ -60,6 +60,12 @@ begin
  perform bot_read_start(84532,87112,th,false,false,'{}',null);
  item:=bot_read_claim(co);rev:=bot_read_finish(87112,(item->>'lease')::uuid,'Да, входит.','{"kind":"clarification"}');
  perform bot_read_decide(84532,87113,rev,'no');perform bot_read_decide(84532,87114,rev,'yes');
+ assert (select count(*) from bot_messages where thread_id=th and actor_id=84532)=1;
+ perform bot_read_start(84532,87115,th,false,false,'{}',null);
+ item:=bot_read_claim(co);
+ rev:=bot_read_finish(87115,(item->>'lease')::uuid,'Нужно сверить сумму.',fields,'Какая итоговая цена?');
+ perform bot_read_decide(84532,87116,rev,'noterm');
+ assert (select state from bot_readings where revision=rev)='ready';
  assert (select count(*) from bot_messages where thread_id=th and actor_id=84532)=1;
  assert not has_function_privilege('authenticated','public.bot_read_claim(uuid)','execute');
  assert not has_table_privilege('anon','public.bot_readings','select');

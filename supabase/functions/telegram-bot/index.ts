@@ -3,7 +3,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { BotEngine, privateUpdate, cleanContact, supplierTemplate, boundedBytes, validateIntent, structuredReply } from './core.mjs';
 import { intakeFields, intakePreview } from './intake.mjs';
 import { createGigaChat, probeGigaChat } from './gigachat.mjs';
-import { checkSupplierQuote } from './supplier-quote.mjs';
+import { applyDeliveryTerm, checkSupplierQuote, deliveryTermAnswer } from './supplier-quote.mjs';
 import { readingInstructions } from './reading.mjs';
 import { searchSource } from './sources.mjs';
 import { createOffer } from './pdf.mjs';
@@ -217,7 +217,8 @@ async function readMessage(a:any,m:any,job:number,forceNew=false){
   prepared=structuredReply(text,access.model);
  }
  const jpeg=lead?null:await supplierPhoto(m);
- const args={p_actor:a.tg_id,p_job:job,p_thread:thread,p_new:fresh,p_seed:seed,p_jpeg:jpeg,p_inline:(!m.voice||!!m.text)&&(!!AI||!!prepared)};
+ const termReply=!lead && a.bound.kind==='draft' && deliveryTermAnswer(text);
+ const args={p_actor:a.tg_id,p_job:job,p_thread:thread,p_new:fresh,p_seed:seed,p_jpeg:jpeg,p_inline:(!m.voice||!!m.text)&&(!!AI||!!prepared||!!termReply)};
  let work=await rpc('bot_read_start',args);
  let fallback=false;
  if(work?.offline){
@@ -228,8 +229,11 @@ async function readMessage(a:any,m:any,job:number,forceNew=false){
  if(!work.lease)return true;
  const input={task:lead?'lead':'supplier',source:work.source,corrections:work.additions,previous:work.previous,previous_summary:work.summary,draft_question:work.draft_question,question:work.question};
  try{
+  const termUpdate=termReply && applyDeliveryTerm(input,text,work.term_history);
   let answer;
-  if(prepared&&!work.additions){
+  if(termUpdate){
+   answer=termUpdate;
+  }else if(prepared&&!work.additions){
    const f=prepared.parsed||{};
    answer={summary:prepared.text,fields:f.purchase?{...f,kind:'quote'}:{kind:'unavailable'}};
   }else if(fallback){
@@ -239,7 +243,7 @@ async function readMessage(a:any,m:any,job:number,forceNew=false){
   }else if(AI){
    answer=await aiJSON(readingInstructions,input);
   }else throw Error('local_reader');
-  if(!lead)answer=checkSupplierQuote(input,answer);
+  if(!lead&&!termUpdate)answer=checkSupplierQuote(input,answer);
   await rpc('bot_read_finish',{p_job:job,p_lease:work.lease,p_summary:String(answer.summary||''),p_fields:answer.fields,p_question:answer.question||''});
  }catch{
   const scheduled=await rpc('bot_read_retry',{p_job:job,p_lease:work.lease});

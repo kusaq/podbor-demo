@@ -3,7 +3,7 @@ import {structuredReply,BotEngine} from '../supabase/functions/telegram-bot/core
 import {searchSource} from '../supabase/functions/telegram-bot/sources.mjs';
 import {intakeFields} from '../supabase/functions/telegram-bot/intake.mjs';
 import {formLeadFields} from '../lead-form.mjs';
-import {checkSupplierQuote} from '../supabase/functions/telegram-bot/supplier-quote.mjs';
+import {applyDeliveryTerm,checkSupplierQuote} from '../supabase/functions/telegram-bot/supplier-quote.mjs';
 const supplierInput={source:'GT Mercedes, пробег 110.000, цвет синий. Стоит $9.500 по курсу на сегодня плюс-минус 88 + 750.000 все остальные накладные расходы чтобы под ключ доставить.'};
 const incorrectQuote={fields:{kind:'quote',model:'Mercedes-Benz AMG GT',mileage:110000,purchase:9500,currency:'USD',logistics:750000,quote_mode:'turnkey',term:'плюс-минус 88 дней'},summary:'Доставка включена. Срок 88 дней.',question:'}}'};
 const pending=checkSupplierQuote(supplierInput,incorrectQuote);
@@ -21,6 +21,26 @@ const noAmount=checkSupplierQuote({...supplierInput,corrections:'Да',previous:
 assert(noAmount.question);assert.equal(noAmount.fields.quote_mode,undefined);
 const directPrice=checkSupplierQuote({source:'950000 RUB',question:'Какая цена?'},{fields:{kind:'quote',purchase:950000,currency:'RUB'},summary:'950000 RUB',question:''});
 assert.equal(directPrice.question,'');
+const rover={kind:'quote',model:'Range Rover',years:'2025',mileage:350,color:'Серый',quote_mode:'turnkey',purchase:17000000,currency:'RUB',logistics:400000,duty:3500000,recycling:3500000};
+const missingTerm=checkSupplierQuote({source:'Range Rover под ключ.'},{fields:rover,summary:''});
+assert.match(missingTerm.question,/Какой срок поставки/);
+const waitingForTerm={draft_question:missingTerm.question,previous:rover,previous_summary:missingTerm.summary};
+for (const [reply,term] of [
+  ['Гдето месяц','примерно месяц'],['где-то месяц','примерно месяц'],['около месяца','около месяца'],
+  ['через неделю','через неделю'],['от 30 до 45 дней','от 30 до 45 дней'],['к 20 декабря','к 20 декабря'],
+  ['Пока не знаю','Пока неизвестен'],['уточню','Пока неизвестен'],
+]) {
+  const result=applyDeliveryTerm(waitingForTerm,reply);
+  assert.deepEqual(result.fields,{...rover,term});
+  assert.equal(result.question,'');
+}
+for(const reply of ['курс 88','месяц, а доставка теперь 500 000','Не месяц','кредит на месяц'])assert.equal(applyDeliveryTerm(waitingForTerm,reply),null);
+assert.equal(applyDeliveryTerm({...waitingForTerm,draft_question:'Какая итоговая цена?'},'месяц'),null);
+const noFees={...rover};delete noFees.logistics;delete noFees.duty;delete noFees.recycling;
+const changedCosts={...waitingForTerm,previous:noFees,corrections:'Все расходы изменились\nгдето месяц'};
+assert.deepEqual(applyDeliveryTerm(changedCosts,'гдето месяц',{fields:rover,additions:''}).fields,{...noFees,term:'примерно месяц'});
+const withTerm=checkSupplierQuote({source:'Range Rover. Срок: где-то месяц.'},{fields:{...rover,term:'30 дней'},summary:'Автомобиль',question:'Какой срок поставки?'});
+assert.deepEqual(withTerm.fields,{...rover,term:'примерно месяц'});assert.equal(withTerm.question,'');
 const cleanReply=checkSupplierQuote({source:'Доставка отдельно.'},{fields:{kind:'clarification'},summary:'Доставка отдельно.',question:'}}'});
 assert.equal(cleanReply.question,'');
 const withoutBudget='Ищу Volvo XC90. Пробег до 80 тыс км. С бюджетом ещё не определился. Белую не хочу.';

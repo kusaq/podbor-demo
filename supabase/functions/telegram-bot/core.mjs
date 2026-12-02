@@ -19,7 +19,7 @@ export class BotEngine{
    if(write){if(UUID.test(write[1]))await this.p.openReply(actor,write[1],job.id);return;}
    const action=data.match(/^act:(note|edit|offer|dispatch|option|sent):(.+)$/);
    if(action){if(actor.role!=='supplier'&&UUID.test(action[2]))await this.p.openReply(actor,action[2],job.id,action[1]);return;}
-   const review=data.match(/^rd(yes|send|no|edit):(.+)$/);
+   const review=data.match(/^rd(yes|send|noterm|no|edit):(.+)$/);
    if(review){if(UUID.test(review[2]))await this.p.readDecision(actor,job.id,review[2],review[1]);return;}
    const list=data.match(/^nav:(requests|created|threads):(\d{1,5})$/);
    if(list){if(list[1]==='threads'||actor.role==='supplier')await this.p.threads(actor,Number(list[2]));else await this.p.requests(actor,Number(list[2]),list[1]==='created'?'created':'updated');return;}

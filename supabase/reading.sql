@@ -95,7 +95,16 @@ begin
   acknowledged:=case when p_thread is null then 'Разбираю пожелания клиента. Пришлю параметры на проверку.' else 'Разбираю ответ. Перед отправкой менеджеру покажу, что понял.' end;
   insert into bot_outbox(chat_id,actor_id,scope_company_id,thread_id,dedupe_key,body) values(p_actor,p_actor,co,p_thread,'reading:wait:'||p_job,jsonb_build_object('text',acknowledged));
  end if;
- return jsonb_build_object('handled',true,'lease',d.lease,'source',d.source,'additions',d.additions,'previous',d.fields,'summary',d.summary,'draft_question',d.question,'question',bot_read_question(d));
+ return jsonb_build_object('handled',true,'lease',d.lease,'source',d.source,'additions',d.additions,'previous',d.fields,'summary',d.summary,'draft_question',d.question,'question',bot_read_question(d),
+  'term_history',case when p_inline and prior.additions<>'' and prior.question='Какой срок поставки? Если пока неизвестен, так и напишите.'
+   and prior.fields->>'quote_mode'='turnkey' and not (prior.fields ?| array['logistics','duty','recycling','documents','commission']) then (
+    select jsonb_build_object('fields',h.fields,'additions',h.additions) from bot_readings h
+    where h.root_job=prior.root_job and h.actor_id=p_actor and h.thread_id=p_thread and h.company_id=co
+     and h.state='superseded' and h.question=prior.question and h.fields->>'quote_mode'='turnkey'
+     and h.fields->'purchase'=prior.fields->'purchase' and h.fields->'currency'=prior.fields->'currency'
+     and h.fields ?| array['logistics','duty','recycling','documents','commission']
+    order by h.created_at desc,h.job_id desc limit 1
+   ) end);
 end $$;
 
 create or replace function public.bot_read_claim(p_company uuid)
@@ -177,7 +186,7 @@ end $$;
 
 create or replace function public.bot_read_finish(p_job bigint,p_lease uuid,p_summary text,p_fields jsonb,p_question text default '')
 returns uuid language plpgsql security invoker set search_path=public,pg_temp as $$
-declare d bot_readings; facts jsonb; msg text; voice_text text; buttons jsonb; prompt text; missing text; lead boolean;
+declare d bot_readings; facts jsonb; msg text; voice_text text; buttons jsonb; prompt text; missing text; lead boolean; term_only boolean;
 begin
  select * into strict d from bot_readings where job_id=p_job and lease=p_lease for update;
  if d.state in ('ready','editing','confirmed','cancelled') then return d.revision; end if;
@@ -198,9 +207,13 @@ begin
  if not lead then msg:=msg||E'\n\n'||p_summary; end if;
  if bot_read_lines(facts)<>'' then msg:=msg||E'\n\n'||bot_read_lines(facts); end if;
  if prompt<>'' then msg:=msg||E'\n\n'||prompt; end if;
+ term_only:=not lead and facts->>'kind'='quote' and not (facts?'term') and prompt='Какой срок поставки? Если пока неизвестен, так и напишите.';
  buttons:=jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Уточнить','callback_data','rdedit:'||d.revision),jsonb_build_object('text','Нет, отменить','callback_data','rdno:'||d.revision)));
  if prompt='' then
   buttons:=jsonb_build_array(jsonb_build_array(jsonb_build_object('text',case when lead then 'Да, всё верно' when bot_read_question(d) is not null then 'Отправить ответ менеджеру' else 'Передать обновление менеджеру' end,'style','primary','callback_data',(case when lead then 'rdyes:' else 'rdsend:' end)||d.revision)))||buttons;
+ elsif term_only then
+  buttons:=jsonb_build_array(jsonb_build_array(jsonb_build_object('text','Указать срок','style','primary','callback_data','rdedit:'||d.revision)),
+   jsonb_build_array(jsonb_build_object('text','Отправить без срока','callback_data','rdnoterm:'||d.revision),jsonb_build_object('text','Отменить','callback_data','rdno:'||d.revision)));
  end if;
  update bot_readings set state='ready',fields=facts,summary=trim(p_summary),question=prompt,
  source=case when source='' then trim(p_summary) else source end where job_id=p_job;
@@ -211,13 +224,18 @@ end $$;
 
 create or replace function public.bot_read_decide(p_actor bigint,p_job bigint,p_revision uuid,p_action text)
 returns void language plpgsql security invoker set search_path=public,pg_temp as $$
-declare d bot_readings; note text; receipt jsonb; m jsonb; photo record; kb jsonb:='{}';
+declare d bot_readings; note text; receipt jsonb; m jsonb; photo record; kb jsonb:='{}'; term_only boolean;
 begin
  perform pg_advisory_xact_lock(p_actor);
  if not exists(select 1 from bot_jobs where id=p_job and actor_id=p_actor) then raise exception 'crm_forbidden'; end if;
  if exists(select 1 from bot_outbox where dedupe_key='reading:click:'||p_job or dedupe_key='intake:'||p_job) then return; end if;
  select * into d from bot_readings where actor_id=p_actor and revision=p_revision for update;
  if not found or not bot_read_allowed(d) then raise exception 'crm_forbidden'; end if;
+ -- Only the delivery-time question can be skipped. Price and currency checks still block sending.
+ term_only:=d.thread_id is not null and d.fields->>'kind'='quote' and not (d.fields?'term') and d.question='Какой срок поставки? Если пока неизвестен, так и напишите.';
+ if p_action='noterm' and term_only and d.state in ('ready','editing') then
+  d.question:=''; d.state:='ready'; p_action:='send';
+ end if;
  if d.state not in ('ready','editing') then
   note:=case d.state when 'confirmed' then 'Уже подтверждено.' when 'cancelled' then 'Черновик уже отменён.' else 'Это прежний разбор. Откройте последнее сообщение бота.' end;
  elsif p_action='no' then
@@ -231,7 +249,7 @@ begin
   kb:=jsonb_build_object('reply_markup',jsonb_build_object('inline_keyboard',jsonb_build_array(jsonb_build_array(jsonb_build_object('text',case when bot_read_question(d) is not null then 'Отправить ответ менеджеру' else 'Передать обновление менеджеру' end,'callback_data','rdsend:'||d.revision),jsonb_build_object('text','Уточнить','callback_data','rdedit:'||d.revision)))));
  elsif p_action='edit' or (p_action in ('yes','send') and d.question<>'') then
   update bot_readings set state='editing' where job_id=d.job_id;
-  note:=concat_ws(E'\n',nullif(d.fields->>'model',''),coalesce(nullif(d.question,''),'Что уточнить в этом черновике?'),'Ответьте на это сообщение.');
+  note:=concat_ws(E'\n',nullif(d.fields->>'model',''),case when term_only then 'Ответьте на это сообщение, например «примерно месяц».' else coalesce(nullif(d.question,''),'Что уточнить в этом черновике?')||E'\nОтветьте на это сообщение.' end);
   kb:=jsonb_build_object('input_target',jsonb_build_object('kind','draft','revision',d.revision),'reply_markup',jsonb_build_object('force_reply',true,'input_field_placeholder','Уточнение к черновику'));
  elsif ((d.thread_id is null and p_action='yes') or (d.thread_id is not null and p_action='send')) and d.state='ready' and d.question='' then
   if d.thread_id is null then

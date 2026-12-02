@@ -360,6 +360,42 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  const currentDialog=keys(last(supplier)).find(b=>b.callback_data==='thread:'+tid);
  assert.match(currentDialog.text,/^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2} МСК · /);assert(!currentDialog.text.includes('№'));
  console.log('PASS manager ordering in both workspaces and Telegram, dated supplier callbacks');
+ // Replay a supplier answering only the delivery-time question. Exercise real
+ // Telegram callbacks and persisted drafts with the local transport and database.
+ const roverId=dbRead("insert into crm_requests(company_id,created_by,assigned_to,client_name,phone,model,budget,consent_at) values(:'company',:'manager',:'manager','Тест срока','70000000000','Range Rover',17000000,now()) returning to_jsonb(id);",{company,manager});
+ const roverThread=dbRead("insert into bot_threads(company_id,request_id,supplier_id) values(:'company',:'roverId',:'supplier') returning to_jsonb(id);",{company,roverId,supplier});
+ await bot.click(supplier,'thread:'+roverThread);
+ const roverDialog=last(supplier);
+ const roverQuote='Год: 2025\nПробег: 350 км\nЦвет: Серый\nПод ключ: 17000000 RUB\nДоставка: 400000 RUB\nПошлина: 3500000 RUB\nУтильсбор: 3500000 RUB';
+ const roverMessages=()=>dbRead("select coalesce(jsonb_agg(parsed order by created_at),'[]') from bot_messages where thread_id=:'roverThread' and actor_id=:'supplier'",{roverThread,supplier});
+ await bot.send(supplier,{reply_to_message:{message_id:roverDialog.message_id},text:roverQuote});
+ const missingTerm=last(supplier);
+ assert.match(missingTerm.text,/Какой срок поставки/);
+ const skip=keys(missingTerm).find(b=>b.text==='Отправить без срока');assert(skip);
+ await bot.click(supplier,keys(missingTerm).find(b=>b.text==='Указать срок').callback_data);
+ await bot.send(supplier,{reply_to_message:{message_id:last(supplier).message_id},text:'Гдето месяц'});
+ const finalQuote=last(supplier);
+ assert.match(finalQuote.text,/Срок: примерно месяц/);assert.doesNotMatch(finalQuote.text,/Какой срок/);
+ assert.deepEqual(roverMessages(),[]);
+ await bot.click(supplier,skip.callback_data);assert.deepEqual(roverMessages(),[]);
+ const sendQuote=keys(finalQuote).find(b=>b.text==='Передать обновление менеджеру');
+ await bot.click(supplier,sendQuote.callback_data);await bot.click(supplier,sendQuote.callback_data);
+ const [savedQuote]=roverMessages();assert.equal(roverMessages().length,1);
+ assert.deepEqual(savedQuote,{kind:'quote',model:'Range Rover',years:'2025',mileage:350,color:'Серый',purchase:17000000,currency:'RUB',quote_mode:'turnkey',logistics:400000,duty:3500000,recycling:3500000,term:'примерно месяц',input_kind:'text'});
+ await bot.send(supplier,{reply_to_message:{message_id:roverDialog.message_id},text:roverQuote});
+ const skipCurrent=keys(last(supplier)).find(b=>b.text==='Отправить без срока');
+ await bot.click(supplier,skipCurrent.callback_data);await bot.click(supplier,skipCurrent.callback_data);
+ assert.equal(roverMessages().length,2);assert.equal(roverMessages()[1].term,undefined);
+ // Persist the damaged state produced by the previous version, then resume it
+ // through the normal Telegram entry point. The original revision still exists.
+ await bot.send(supplier,{reply_to_message:{message_id:roverDialog.message_id},text:roverQuote});
+ await bot.send(supplier,{reply_to_message:{message_id:last(supplier).message_id},text:'Гдето месяц'});
+ const damaged=last(supplier),revision=keys(damaged).find(b=>b.callback_data.startsWith('rdedit:')).callback_data.slice(7);
+ sql("update bot_readings set fields=fields-array['term','logistics','duty','recycling'],question='Какой срок поставки? Если пока неизвестен, так и напишите.' where actor_id=:'supplier' and thread_id=:'roverThread' and revision=:'revision'",{supplier,roverThread,revision});
+ await bot.send(supplier,{reply_to_message:{message_id:damaged.message_id},text:'гдето месяц'});
+ await bot.click(supplier,keys(last(supplier)).find(b=>b.text==='Передать обновление менеджеру').callback_data);
+ assert.deepEqual(roverMessages()[2],savedQuote);
+ console.log('PASS supplier Range Rover: approximate month, complete costs, optional ETA and single publication');
  console.log('PASS video request: long catalog model and trim, stated name, missing phone, budget, edited filters and a single supplier');
  await desk.locator('tr[data-action="user"][data-id="'+manager+'"]').click();await desk.locator('#userActive').uncheck();await desk.locator('#userForm button[type=submit]').click();
  await desk.getByRole('table').getByText('Выключен',{exact:true}).waitFor();await managerDesk.reload();await managerDesk.locator('#loginCode').waitFor();
