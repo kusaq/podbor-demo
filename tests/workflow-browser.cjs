@@ -37,7 +37,7 @@ async function pageAt(base,id=actor,viewport={width:1440,height:940}){
 const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file)}):Promise.resolve();
 (async()=>{
  sql("insert into app_companies(slug,name) values(:'slug','Учебный автосалон'); insert into app_users(tg_id,name,role,company_id) select x.id,x.n,x.r,c.id from (values (:'actor'::bigint,'Владелец салона','owner'),(:'admin'::bigint,'Администратор салона','admin'),(:'second'::bigint,'Поставщик склад','supplier')) x(id,n,r),app_companies c where c.slug=:'slug';",{slug,actor,admin,second},true);
- browser=await chromium.launch();
+ browser=await chromium.launch({ignoreDefaultArgs:['--hide-scrollbars']});
  const phone={width:390,height:844},home='https://podbor.test/';
  const bot=await require('./local-workflow-bot.cjs')(db);
  const last=(who)=>bot.messages.findLast(m=>String(m.chat_id)===String(who));
@@ -507,6 +507,29 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  const compact=await pageAt(root,catalogManager,phone);await compact.goto(home);await compact.getByText('BMW X6',{exact:true}).waitFor();
  assert.equal(await compact.locator('.request-item').count(),9);assert.equal(await compact.locator('.work-switch').count(),0);
  await shot(compact,'requests-after.png');
+ await compact.setViewportSize({width:400,height:560});
+ const results=compact.getByRole('region',{name:'Список запросов'});
+ async function listLayout(){
+  return compact.evaluate(()=>{
+   const rect=selector=>{const b=document.querySelector(selector).getBoundingClientRect();return [b.x,b.y,b.width,b.height];};
+   const row=document.querySelector('.request-item').getBoundingClientRect();
+   return {head:rect('.requests-head'),search:rect('.manager-search'),filters:rect('.manager-filters'),nav:rect('.tabs'),row:[row.left,row.right]};
+  });
+ }
+ const initial=await listLayout();
+ assert.equal(initial.row[1],initial.search[0]+initial.search[2]);
+ await results.hover();await compact.mouse.wheel(0,600);
+ await compact.waitForFunction(()=>document.querySelector('.manager-results').scrollTop>0);
+ assert.deepEqual(await listLayout(),initial);
+ const lastRow=compact.locator('.request-item').last();await lastRow.scrollIntoViewIfNeeded();
+ const lastPosition=await results.evaluate(el=>el.scrollTop);
+ await shot(compact,'manager-scroll-fixed.png');
+ await lastRow.click();await compact.getByRole('button',{name:'Назад',exact:true}).click();
+ assert.equal(await results.evaluate(el=>el.scrollTop),lastPosition);
+ await compact.locator('#requestStatus').selectOption('won');assert.deepEqual(await listLayout(),initial);
+ assert.equal(await results.evaluate(el=>el.scrollTop),0);
+ await compact.locator('#requestStatus').selectOption('all');await results.focus();await compact.keyboard.press('End');
+ await compact.waitForFunction(()=>document.querySelector('.manager-results').scrollTop>0);
  const search=compact.getByRole('searchbox',{name:'Найти запрос'});
  await search.fill('8 (999) 000-00-02');assert.equal(await compact.locator('.request-item').count(),1);
  await compact.getByRole('button',{name:/Land Rover Range Rover/}).click();await compact.getByRole('heading',{name:'Land Rover Range Rover',exact:true}).waitFor();

@@ -273,7 +273,13 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .requests-head button.request-role b{display:block;font-size:24px;line-height:1.15;letter-spacing:-.03em}
 .requests-head button.request-role .i{width:12px;height:12px}
 .requests-head .btn{min-height:44px;gap:5px;padding:0 12px;border-radius:10px;font-size:14px}
-.manager-list{gap:0;padding:0 12px 16px}
+.manager-list{--list-inset:12px;flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;container-type:inline-size}
+.manager-toolbar{flex:none;padding-inline:var(--list-inset)}
+.scroll.manager-results{display:block;min-height:0;padding:0 0 16px var(--list-inset);overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
+.manager-results::-webkit-scrollbar{width:6px}
+.manager-results::-webkit-scrollbar-thumb{background:var(--border);border-radius:8px}
+.manager-results #managerRows{width:calc(100% - var(--list-inset));width:calc(100cqw - var(--list-inset) - var(--list-inset));max-width:100%}
+.manager-results:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .manager-search{display:flex;align-items:center;gap:6px}
 .manager-search label,.manager-search .ib{background:var(--card);border:1px solid var(--border-soft);border-radius:10px;color:var(--muted-foreground)}
 .manager-search label{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:0 10px}
@@ -717,6 +723,10 @@ function managerRows(){
   return (items?'<div class="manager-items">'+items+'</div>':'')+(note?'<p class="list-note cm" role="status">'+esc(note)+'</p>':'')+
     (more&&!matched?.busy?'<button class="btn white list-more" data-a="'+(matched?'moreMatches':'moreCrm')+'">Показать ещё</button>':'');
 }
+function resetManagerScroll(){
+  const results=document.querySelector('.manager-results');
+  if(results)results.scrollTop=0;
+}
 var matchTimer,matchGeneration=0;
 function updateManagerMatches(more=false){
   clearTimeout(matchTimer);
@@ -744,12 +754,12 @@ function vManagerList(){
     const count=S.crmTotal>records.length?(S.crmSummary?.[id==='all'?'total':id]??counts[id]):counts[id];
     return '<option value="'+id+'"'+(id===S.listFilter?' selected':'')+'>'+label+' · '+(count||0)+'</option>';
   }).join('');
-  return '<div class="scroll manager-list" data-k="list"><div class="manager-search"><label>'+ic('search','i-s')+
+  return '<div class="manager-list"><div class="manager-toolbar"><div class="manager-search"><label>'+ic('search','i-s')+
     '<input id="requestSearch" data-in="searchQuery" type="search" aria-label="Найти запрос" maxlength="200" value="'+esc(S.searchQuery)+'" placeholder="Модель, клиент или телефон"></label>'+
     '<button class="ib" aria-label="Обновить список" data-a="refreshCrm"'+(S.crmBusy?' disabled':'')+'>'+ic('undo','i-s')+'</button></div>'+
     '<div class="manager-filters"><label>'+ic('sliders')+'<select id="requestStatus" aria-label="Статус заявки">'+options+'</select>'+ic('down')+'</label>'+
     '<label>'+ic('sort')+'<select id="requestSort" aria-label="Сортировка заявок"><option value="updated"'+(S.crmSort==='updated'?' selected':'')+'>По обновлению</option><option value="created"'+(S.crmSort==='created'?' selected':'')+'>По созданию</option></select>'+ic('down')+'</label></div>'+
-    '<div id="managerRows">'+managerRows()+'</div></div>';
+    '</div><div class="scroll manager-results" data-k="list" role="region" aria-label="Список запросов" tabindex="0"><div id="managerRows">'+managerRows()+'</div></div></div>';
 }
 function vList() {
   if(managerListActive())return vManagerList();
@@ -1817,7 +1827,7 @@ app.addEventListener('submit',async function(event){
  try{if(await window.PodborLots.saveCall(form,S.callListings,r.crmId,call)){await loadCallGroup();say('Звонок сохранён');}}catch(e){say(errText(e));}finally{S.callSaving=false;button.disabled=false;}
 });
 app.addEventListener('click',function(e){var link=e.target.closest('[data-customer-call]');if(!link)return;if(S.crmStatusBusy||link.getAttribute('aria-disabled')==='true'){e.preventDefault();return}var key=link.dataset.customerCall;if(!clientRequest(key)||!clientRequest(key).crmId){say('История звонков доступна в рабочих заявках CRM');return}var opening=S.screen==='clientRecord'&&S.clientKey===key?loadClientRecord(key):A.openClient(key);opening.then(function(){if(S.clientError||S.clientKey!==key||S.clientBusy||S.screen!=='clientRecord')return;scrollPositions['status:'+key]=0;A.openStatus(key);S.contactMode=true;S.contactToken=crypto.randomUUID();S.contactResult='';S.contactNote='';S.contactNext='';S.contactError='';render();});});
-app.addEventListener('change', function (e) { if(e.target.id==='supplierSort'){supplierView.sort=e.target.value;loadSupplier(null,0);return;} if(e.target.id==='requestStatus'){S.listFilter=e.target.value;updateManagerMatches();return;} if(e.target.id==='requestSort'){S.crmSort=e.target.value==='created'?'created':'updated';loadCrmRequests().then(render).catch(err=>say(errText(err)));return;} if (e.target.id === 'letterhead') uploadLetterhead(e.target.files && e.target.files[0]); });
+app.addEventListener('change', function (e) { if(e.target.id==='supplierSort'){supplierView.sort=e.target.value;loadSupplier(null,0);return;} if(e.target.id==='requestStatus'){S.listFilter=e.target.value;resetManagerScroll();updateManagerMatches();return;} if(e.target.id==='requestSort'){resetManagerScroll();S.crmSort=e.target.value==='created'?'created':'updated';loadCrmRequests().then(render).catch(err=>say(errText(err)));return;} if (e.target.id === 'letterhead') uploadLetterhead(e.target.files && e.target.files[0]); });
 app.addEventListener('vehicle-picked',function(e){if(e.target.id==='fm'){S.fCatalogModel=e.target.value;S.fBrand=e.detail.make;if(document.getElementById('fbrand'))document.getElementById('fbrand').value=S.fBrand;}});
 app.addEventListener('input', function (e) {
   if(e.target.id==='fm'&&S.fCatalogModel&&e.target.value!==S.fCatalogModel){S.fBrand='';S.fCatalogModel='';if(document.getElementById('fbrand'))document.getElementById('fbrand').value='';}
@@ -1837,7 +1847,7 @@ app.addEventListener('input', function (e) {
     document.getElementById('confirmBtn').className = 'fab ' + (S.code.length === 6 ? 'on' : 'off');
     if (S.code.length === 6) later(function () { set({ screen: homeOf(S.role), stack: [], loginStep: 0, code: '' }); }, 350);
   } else if(k==='fPhone'){var end=t.selectionStart===t.value.length;S.fPhone=formatClientPhone(t.value);t.value=S.fPhone;if(end)t.setSelectionRange(t.value.length,t.value.length);
-  } else if (k === 'searchQuery') { S.searchQuery = t.value; if(managerListActive()){updateManagerMatches();return;} var caret = t.selectionStart; render(); var search = document.getElementById('requestSearch'); if (search) { search.focus(); search.setSelectionRange(caret, caret); }
+  } else if (k === 'searchQuery') { S.searchQuery = t.value; if(managerListActive()){resetManagerScroll();updateManagerMatches();return;} var caret = t.selectionStart; render(); var search = document.getElementById('requestSearch'); if (search) { search.focus(); search.setSelectionRange(caret, caret); }
   } else if (k.indexOf('dealer.') === 0) { S.dealer[k.slice(7)] = t.value; saveDemoSettings();
   } else if (k === 'price') {
     var digits = t.value.replace(/\D/g, '');
