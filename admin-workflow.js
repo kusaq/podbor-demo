@@ -1,13 +1,15 @@
 'use strict';
-window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,render,flash,request,domain,isBusy,formatError,refreshCard,actor}) {
+window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,render,flash,request,domain,isBusy,formatError,refreshCard,actor,mobileSourceHtml,icon}) {
   const op=(name,data={})=>api('workflow.'+name,data);
   const fees={logistics:'Доставка до клиента',commission:'Комиссия',duty:'Пошлина',recycling:'Утильсбор',documents:'Оформление'};
   const currencies=['RUB','CNY','JPY','USD','EUR'];
   const states={disabled:'Автопоиск выключен салоном',pending:'В очереди',running:'Идёт поиск',ready:'Поиск завершён',unconfigured:'Источник не подключён',failed:'Ошибка',sent:'Отправлен в Telegram',sending:'Отправляется',uncertain:'Проверить доставку'};
   let id='',inbox=null,network=null,networkDraft=null,policyDraft=null,selected='',thread='',revision=0,busy=false,error='',tokens={},formValues={},edited=false;
   const images=new Map();
+  let pane='';
+  const callDrafts=new Map();
   function reset(){
-    revision++; id=''; inbox=network=networkDraft=policyDraft=null; selected=thread=error=''; formValues={};tokens={}; edited=false;images.clear();
+    revision++; callDrafts.clear();pane=''; id=''; inbox=network=networkDraft=policyDraft=null; selected=thread=error=''; formValues={};tokens={}; edited=false;images.clear();
   }
   async function load(requestId,preferredThread){
     const ticket=++revision;
@@ -86,20 +88,28 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
     const progress=window.requestProgress({threads,eligible:inbox.eligible},[],[],request()?.status);
     return '<section class="domain-box delivery-overview"><h3>Запрос поставщикам</h3><b>'+esc(progress.title)+'</b>'+progress.rows.map(row=>'<div class="route-row"><span>'+esc(row.name)+'</span><small>'+esc(row.label)+'</small></div>').join('')+(!threads.length&&!inbox.eligible?'<p>Нет подходящих поставщиков. Сообщите администратору марку и модель.</p>':'')+'</section>';
   }
-  function inboxHtml(view){
+  const messageStamp=value=>new Date(value).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+  function conversationMessages(t,writable,compact=false,savedOption){
+    const rows=t?.messages||[];
+    return (compact?[...rows].reverse():rows).map(m=>'<li class="wf-message '+(m.incoming?'incoming':'outgoing')+'"><small>'+ (m.incoming?(m.parsed?.input_kind==='voice'?'Поставщик · голосовое':'Поставщик'):'Менеджер')+' · '+esc(compact?messageStamp(m.at):new Date(m.at).toLocaleString('ru-RU'))+(m.delivery?' · '+esc(states[m.delivery]||m.delivery):'')+'</small><p>'+esc(m.text||'Фото автомобиля')+'</p>'+
+      ((m.photos||[]).length?'<div class="wf-photos">'+m.photos.map((key,i)=>images.has(key)?'<img alt="Фото автомобиля" src="'+esc(images.get(key))+'">':action('photo','Фото '+(i+1),key)).join('')+'</div>':'')+
+      (m.incoming?(m.option_id?(savedOption?.(m.option_id)||'<span class="status won">В подборе</span>'):writable&&(!m.parsed?.kind||m.parsed.kind==='quote')?action('use','Проверить и рассчитать',m.id):''):'')+'</li>').join('');
+  }
+  function inboxHtml(view,optionView){
     const alert=error?'<p role="alert" class="error">'+esc(error)+'</p>':'';
-    if(!inbox)return alert+action('refresh','Загрузить ответы');
+    if(!inbox)return alert+action('refresh',view&&view!=='suppliers'?'Повторить загрузку':'Загрузить ответы');
     const spec=inbox.spec||{},threads=inbox.threads||[],t=threads.find(t=>t.id===thread);
     const v=formValues;
     const writable=!request()?.archived_at&&['search','think'].includes(request()?.status);
+    if(mobileSourceHtml&&['suppliers','market','stock'].includes(view)){
+      return alert+mobileSourceHtml({view,pane,inbox,request:request(),thread:t,writable,values:v,messages:conversationMessages,listingFields,input,action,esc,stamp:messageStamp,icon,callDrafts,...optionView});
+    }
     const search='<details class="domain-box"><summary>Параметры запроса поставщикам</summary><form id="wf-dispatch"><div class="fields">'+
       input('brand','Марка',v.brand??spec.brand??'')+input('color','Цвет',v.color??spec.color)+input('trim','Комплектация',v.trim??spec.trim)+'</div><p class="footnote">Запрос получат только новые подходящие поставщики. Уже открытые диалоги сохранятся.</p><button class="btn small">Выбрать получателей</button></form></details>';
     const channels=[...(inbox.sources||[])];if(inbox.listings?.length)channels.push({source:'manual',state:'ready',results:inbox.listings});
-    const sources=channels.filter(s=>view==='stock'?s.source==='stock':view==='market'?['manual','market'].includes(s.source):true).map(s=>'<div class="domain-box"><b>'+(s.source==='stock'?'МойСклад':s.source==='manual'?'Сохранённые объявления':'Объявления')+'</b><span class="sub">'+esc(states[s.state]||s.state)+(s.state==='ready'?' · '+s.results.length:'')+'</span>'+
+    const sources=channels.map(s=>'<div class="domain-box"><b>'+(s.source==='stock'?'МойСклад':s.source==='manual'?'Сохранённые объявления':'Объявления')+'</b><span class="sub">'+esc(states[s.state]||s.state)+(s.state==='ready'?' · '+s.results.length:'')+'</span>'+
       (s.results||[]).map((r,i)=>'<div class="row between"><span>'+esc(r.title)+' · '+esc(r.purchase??'Цена по запросу')+' '+esc(r.currency)+(r.link&&/^https:\/\//i.test(r.link)?' · <a target="_blank" rel="noreferrer" href="'+esc(r.link)+'">Объявление</a>':'')+'</span>'+action('source','В расчёт',s.source+':'+i)+'</div>').join('')+'</div>').join('');
-    const messages=(t?.messages||[]).map(m=>'<li class="wf-message"><small>'+ (m.incoming?(m.parsed?.input_kind==='voice'?'Поставщик · голосовое':'Поставщик'):'Менеджер')+' · '+esc(new Date(m.at).toLocaleString('ru-RU'))+(m.delivery?' · '+esc(states[m.delivery]||m.delivery):'')+'</small><p>'+esc(m.text||'Фото автомобиля')+'</p>'+
-      ((m.photos||[]).length?'<div class="wf-photos">'+m.photos.map((key,i)=>images.has(key)?'<img alt="Фото автомобиля" src="'+esc(images.get(key))+'">':action('photo','Фото '+(i+1),key)).join('')+'</div>':'')+
-      (m.incoming?(m.option_id?'<span class="status won">В подборе</span>':writable&&(!m.parsed?.kind||m.parsed.kind==='quote')?action('use','Проверить и рассчитать',m.id):''):'')+'</li>').join('');
+    const messages=conversationMessages(t,writable);
     const sentCars=inbox.sent_cars||[];
     const chosen=inbox.choice;
     const selection=!inbox.order&&chosen&&request()?.status==='won'?'<section class="domain-box"><h3>Выбор клиента</h3><b>'+esc(chosen.title)+'</b><span class="sub">КП № '+esc(chosen.number)+' · '+esc(Number(chosen.price).toLocaleString('ru-RU'))+' ₽</span></section>':'';
@@ -119,14 +129,6 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
       (threads.length?'<label class="field">Диалог<select data-wf="thread">'+(!thread?'<option value="">Выберите поставщика</option>':'')+threads.map(t=>'<option value="'+esc(t.id)+'" '+(t.id===thread?'selected':'')+'>'+esc(t.name)+' · '+esc(t.code)+'</option>').join('')+'</select></label>':'<p class="footnote">Запрос поставщикам ещё не отправлен.</p>')+
       (t?'<p class="footnote">'+(t.followup?'<b>'+esc(window.requestProgress({threads:[t]},[],[]).rows[0].label)+'</b> · ':'')+'Первый запрос · '+esc(states[t.delivery]||'Подготовлен')+'</p><ol class="wf-log">'+messages+'</ol>'+(writable?'<form id="wf-reply"><label class="field">Ответ через бота<textarea data-wf="reply" required maxlength="2500" placeholder="Уточните состояние, цену или срок">'+esc(v.reply||'')+'</textarea></label><button class="btn small">Отправить поставщику</button></form>':''):'')+
       '</section>';
-    if(view==='suppliers')return supplierPanel+(!threads.length&&Object.hasOwn(inbox,'eligible')&&!inbox.eligible?'<p class="compose-note">Для этой марки нет подходящих поставщиков. Сообщите администратору марку и модель.</p>':'');
-    if(view==='stock'||view==='market'){
-      const channel=(inbox.sources||[]).find(s=>s.source===view);
-      const note=channel?'':'<p class="compose-note">'+(view==='stock'?'По этой заявке нет результатов из МойСклад.':'По этой заявке нет результатов автоматического поиска.')+'</p>';
-      return alert+note+sources+(writable?action('retry','Обновить поиск'):'')+
-        (view==='market'&&writable?'<details class="domain-box"><summary>Добавить объявление</summary>'+listingTools+'</details>':'')+
-        (view==='market'&&inbox.manager_flow?window.PodborLots.callQueue(inbox.listings,writable):'');
-    }
     const result=orderHtml(inbox.order)+selection+feedback;
     if(view==='order')return alert+result;
     if(view==='saved')return alert+filterPanel+(inbox.manager_flow?window.PodborLots.comparison(request()||{},inbox,domain().options()):'');
@@ -192,7 +194,13 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
   }
   function refresh(){return load(id);}
   root.addEventListener('input',event=>{
-    const el=event.target,k=el.dataset.wf;if(!k||k==='thread')return;
+    const el=event.target,callForm=el.closest('.src-lot form[data-lot-call]');
+    if(callForm){
+      const lot=inbox?.listings?.[Number(callForm.dataset.lotCall)];
+      if(lot)callDrafts.set(lot.link,{previous:lot.calls?.[0]?.id||null,...callDrafts.get(lot.link),...Object.fromEntries(new FormData(callForm))});
+      return;
+    }
+    const k=el.dataset.wf;if(!k||k==='thread')return;
     const val=el.type==='checkbox'?el.checked:el.value;
     if(el.closest('#wf-policy'))policyDraft[k]=val;
     else if(el.closest('#wf-terms')){if(k in fees)networkDraft.fees[k]=val;else networkDraft[k]=val;}
@@ -212,6 +220,24 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
     if(chip){changeSpecialty(chip.dataset.removeMake,chip.dataset.removeModel,true);return;}
     const el=event.target.closest('[data-flow]');if(!el)return;
     const act=el.dataset.flow,val=el.dataset.value;
+    if(['conversation','dispatchForm','listingForm','saveListing'].includes(act)){
+      if(busy||isBusy()||domain().isBusy())return;
+      if(act==='conversation'){
+        if(!inbox?.threads?.some(t=>t.id===val))return;
+        thread=val;pane='thread';
+      }else if(act==='dispatchForm')pane='dispatch';
+      else{
+        const lot=act==='saveListing'?inbox.sources?.find(s=>s.source==='market')?.results?.[Number(val)]:null;
+        formValues.listingTitle=lot?.title??request()?.model??'';
+        if(lot){
+          formValues.listingUrl=lot.link;formValues.listingPrice=lot.currency==='RUB'?lot.purchase:'';
+          formValues.listingPhone=lot.phone||'';
+          for(const [key,value] of Object.entries(lot.vehicle||{}))formValues['listing_'+key]=value;
+        }
+        pane='listing';
+      }
+      render();return;
+    }
     run(async()=>{
       if(act==='network'){if(!edited||confirm('Загрузить сохранённые настройки?'))await networkLoad();return;}
       if(act==='pick'){if(!edited||confirm('Закрыть несохранённые настройки?'))pickSupplier(val);return;}
@@ -230,8 +256,13 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
   root.addEventListener('submit',event=>{
     const form=event.target;if(form.matches('[data-lot-call]')&&(root.id!=='app'||form.closest('.mini-work'))){
       event.preventDefault();if(busy||isBusy())return;
+      const lot=inbox.listings?.[Number(form.dataset.lotCall)],draft=lot&&callDrafts.get(lot.link);
+      if(draft&&draft.previous!==(lot.calls?.[0]?.id||null)){
+        draft.previous=lot.calls?.[0]?.id||null;
+        flash('В истории появился новый звонок. Проверьте его перед сохранением.');return;
+      }
       const button=form.querySelector('button[type="submit"]');button.disabled=true;busy=true;
-      (async()=>{try{if(await window.PodborLots.saveCall(form,inbox.listings,id,api)){await refresh();render();flash('Звонок сохранён');}}
+      (async()=>{try{if(await window.PodborLots.saveCall(form,inbox.listings,id,api)){callDrafts.delete(lot.link);await refresh();render();flash('Звонок сохранён');}}
         catch(e){flash(formatError(e));}finally{busy=false;button.disabled=false;}})();return;
     }if(!form.id.startsWith('wf-'))return;event.preventDefault();
     run(async()=>{
@@ -255,7 +286,7 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
         const vehicle=Object.fromEntries(Object.keys(window.PodborLots.attrs).filter(k=>v['listing_'+k]).map(k=>[k,v['listing_'+k]]));
         await op('listing.save',{request_id:id,url:v.listingUrl,title:v.listingTitle,purchase:v.listingPrice||null,phone,vehicle});
         Object.keys(v).filter(k=>k.startsWith('listing')).forEach(k=>delete v[k]);
-        delete formValues.listingUrl;delete formValues.listingTitle;delete formValues.listingPrice;flash('Объявление сохранено');
+        delete formValues.listingUrl;delete formValues.listingTitle;delete formValues.listingPrice;pane='';flash('Объявление сохранено');
       }
       if(form.id==='wf-feedback'||form.id==='wf-link-car'){
         const d=request(), outcome=form.id==='wf-link-car'?'won':formValues.outcome||'think', note=String(formValues.note||'').trim();
@@ -282,7 +313,7 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
         const spec=inbox.spec||{};
         const q={request_id:id,model:request()?.model,brand:formValues.brand??spec.brand??'',color:formValues.color??spec.color??'',trim:formValues.trim??spec.trim??'',filters:spec.filters||{}};
         const picked=await window.PodborLotTools.route(api,q,false,actor?.()?.role);if(!picked)return;
-        const j=await op('dispatch',{...q,...picked});flash('Новых запросов в очереди: '+j.queued);
+        const j=await op('dispatch',{...q,...picked});pane='';flash('Новых запросов в очереди: '+j.queued);
       }
       edited=false;await refresh();
     });
@@ -296,5 +327,17 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
     }
     return d;
   }
-  return {savePhotos,optionChannel,extended:()=>!!inbox?.manager_flow,reset,load,networkLoad,networkHtml,policyHtml,deliveryHtml,inboxHtml,photoPicker,existingPhotos,dirty:()=>edited,busy:()=>busy};
+  function closePane(){
+    if(!pane)return false;
+    if(busy||isBusy()||domain().isBusy())return true;
+    if(edited&&!confirm('Выйти без сохранения изменений?'))return true;
+    pane='';formValues={};tokens={};edited=false;render();return true;
+  }
+  function openSection(section){
+    if(section==='dispatch')pane='dispatch';
+    else if(section==='thread'&&thread)pane='thread';
+    else return false;
+    render();return true;
+  }
+  return {closePane,openSection,paneKey:()=>pane==='thread'?'thread/'+thread:pane,savePhotos,optionChannel,extended:()=>!!inbox?.manager_flow,reset,load,networkLoad,networkHtml,policyHtml,deliveryHtml,inboxHtml,photoPicker,existingPhotos,dirty:()=>edited||callDrafts.size>0,busy:()=>busy};
 };

@@ -191,7 +191,14 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  await bot.send(supplier,{reply_to_message:{message_id:original.message_id},caption:'Год: 2022\nПробег: 38000 км\nЦена: 1800000 JPY\nПоколение: XV70\nДоставка: 50тыс\nТаможня: 80000 RUB\nУтильсбор: 0 RUB\nКуда: Казань\nСрок: 45 дней',photo:[{width:320,height:160,file_size:Buffer.from(jpeg,'base64').length,file_id:'car'}]});
  assert.equal(dbRead("select to_jsonb(count(*)) from bot_messages where thread_id=:'tid' and actor_id=:'supplier'",{tid,supplier}),0);
  await bot.click(supplier,keys(last(supplier)).find(b=>b.text==='Передать обновление менеджеру').callback_data);
- await managerPhone.locator('[data-a="back"]').first().click();await managerPhone.getByText('Ответили 1 из 1',{exact:true}).waitFor();await managerPhone.locator('[data-page="suppliers"]').click();await managerPhone.locator('.wf-inbox [data-flow="use"]').waitFor();await shot(managerPhone,'request-reply.png');
+ await managerPhone.locator('[data-a="back"]').first().click();await managerPhone.getByText('Ответили 1 из 1',{exact:true}).waitFor();await managerPhone.locator('[data-page="suppliers"]').click();
+ const dialogue=managerPhone.getByRole('button',{name:/Поставщик Япония/});await dialogue.waitFor();
+ const fits=()=>managerPhone.locator('.mini-work').evaluate(el=>el.scrollWidth<=el.clientWidth+1);
+ await managerPhone.setViewportSize({width:320,height:640});assert(await fits(),'Supplier inbox overflow');
+ await managerPhone.setViewportSize(phone);await shot(managerPhone,'source-suppliers.png');
+ await managerPhone.getByRole('button',{name:'Запросить у других поставщиков'}).click();await managerPhone.locator('#wf-dispatch').waitFor();
+ await managerPhone.getByRole('button',{name:'Назад',exact:true}).click();
+ await dialogue.click();await managerPhone.locator('.wf-inbox [data-flow="use"]').waitFor();await shot(managerPhone,'request-reply.png');
  const ack=bot.messages.find(m=>String(m.chat_id)===String(supplier)&&m.text.includes('Обновление передано менеджеру'));assert(ack);
  assert.deepEqual(keys(ack).map(b=>b.text),['Вернуться в меню']);assert.match(ack.text,/фото.*ответом/);await bot.click(supplier,'nav:home');
  await bot.send(supplier,{reply_to_message:{message_id:ack.message_id},media_group_id:'added-photos',photo:[{width:320,height:160,file_size:Buffer.from(jpeg,'base64').length,file_id:'car'}]});
@@ -208,7 +215,10 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  await bot.drain();
  const sendUpdate=keys(last(supplier)).find(b=>b.text==='Передать обновление менеджеру');
  assert(sendUpdate);assert(!bot.messages.some(m=>String(m.chat_id)===String(manager)&&m.text?.includes('Срок теперь 90 дней')));
- await managerDesk.locator('[data-wf="reply"]').fill('Уточните срок поставки');await managerDesk.getByRole('button',{name:'Отправить поставщику'}).click();await managerDesk.locator('.wf-log').getByText('Уточните срок поставки',{exact:true}).waitFor();
+ await managerPhone.getByText('Написать поставщику',{exact:true}).click();
+ await managerPhone.locator('[data-wf="reply"]').fill('Уточните срок поставки');await managerPhone.getByRole('button',{name:'Отправить поставщику'}).click();
+ await managerPhone.locator('.wf-log').getByText('Уточните срок поставки',{exact:true}).waitFor();
+ await managerDesk.getByRole('button',{name:'Обновить ответы'}).click();await managerDesk.locator('.wf-log').getByText('Уточните срок поставки',{exact:true}).waitFor();
  // Exercise the real receiver and CRM projection. Supply the recognizer result at its boundary.
  await bot.drain();
  const question=bot.messages.findLast(m=>String(m.chat_id)===String(supplier)&&m.text.includes('Уточните срок поставки'));
@@ -234,6 +244,8 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  const push=bot.messages.findLast(m=>String(m.chat_id)===String(manager)&&m.text.startsWith('Ответ на вопрос ·'));
  assert(push?.text.includes('Около трёх недель.'));assert.equal(new URL(keys(push)[0].web_app.url).searchParams.get('thread'),tid);
  assert.equal(rpc('crm_workflow',{p_actor:manager,p_action:'delivery',p:{request_id:rid}}).threads.find(t=>t.id===tid).followup,'sent');
+ const linkedThread=await pageAt(root,manager,phone);await linkedThread.goto(home+new URL(keys(push)[0].web_app.url).search);
+ await linkedThread.locator('.src-thread').getByRole('heading',{name:'Поставщик Япония'}).waitFor();await linkedThread.close();
  await bot.send(supplier,{reply_to_message:{message_id:otherQuestion.message_id},text:'38 тысяч км'});
  await bot.drain();await bot.click(supplier,keys(last(supplier)).find(b=>b.text==='Отправить ответ менеджеру').callback_data);
  assert.equal(rpc('crm_workflow',{p_actor:manager,p_action:'delivery',p:{request_id:rid}}).threads.find(t=>t.id===tid).followup,null);
@@ -293,13 +305,38 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  assert.equal(dbRead("select to_jsonb(total_cost) from request_options where request_id=:'rid' and input->>'purchase'='2400000';",{rid}),2400000);
  await managerPhone.goto(home+'?request='+rid);
  await managerPhone.getByText('Ответили 1 из 1',{exact:true}).waitFor();
+ sql("update search_sources set state='unconfigured',results='[]' where request_id=:'rid' and source='stock'",{rid},true);
+ await managerPhone.locator('[data-page="stock"]').click();await managerPhone.getByText('МойСклад не подключён',{exact:true}).waitFor();
+ assert.equal(await managerPhone.locator('[data-flow="source"]').count(),0);
+ await managerPhone.getByRole('button',{name:'Назад',exact:true}).click();
  sql("update search_sources set state='ready',results=:'results'::jsonb where request_id=:'rid' and source='stock'",{rid,results:JSON.stringify([{title:'Camry со склада',purchase:2200000,currency:'RUB'}])},true);
  for(const channel of ['stock','market']){
   await managerPhone.locator('[data-page="'+channel+'"]').click();
-  await managerPhone.locator('.mini-work [data-flow="retry"]').waitFor();
+  await managerPhone.getByRole('button',{name:'Обновить результаты'}).waitFor();
   assert.equal(await managerPhone.locator('.wf-inbox').count(),0);
-  assert.equal(await managerPhone.locator('#wf-listing').count(),channel==='market'?1:0);
-  const sourceButton=managerPhone.locator('[data-flow="source"][data-value="'+(channel==='stock'?'stock:0':'manual:0')+'"]');
+  assert.equal(await managerPhone.locator('#wf-listing').count(),0);
+  await managerPhone.setViewportSize({width:320,height:640});
+  assert(await fits(),channel+' source overflow');
+  await managerPhone.setViewportSize(phone);await shot(managerPhone,'source-'+channel+'.png');
+  if(channel==='market'){
+    const saved=managerPhone.locator('.src-lot').filter({hasText:'Camry в Москве'});
+    assert.equal(await saved.count(),1);
+    await saved.getByText('История звонков · 2').click();await saved.getByText(/Продавец подтвердил цену/).waitFor();
+    await managerPhone.getByRole('button',{name:'Добавить объявление'}).click();
+    assert.equal(await managerPhone.locator('[data-wf="listingTitle"]').inputValue(),'Toyota Camry');
+    await managerPhone.locator('[data-wf="listingUrl"]').fill('https://auto.ru/cars/used/sale/toyota/camry/123456789-test/');
+    await managerPhone.locator('[data-wf="listingTitle"]').fill('Camry для звонка');
+    await managerPhone.locator('[data-wf="listingPhone"]').fill('+79990000001');
+    await managerPhone.getByRole('button',{name:'Сохранить объявление'}).click();
+    const added=managerPhone.locator('.src-lot').filter({hasText:'Camry для звонка'});await added.waitFor();
+    assert.equal(await added.getByRole('link',{name:'Позвонить'}).getAttribute('href'),'tel:+79990000001');
+    await added.getByText('Записать звонок').click();
+    await added.locator('[name=result]').selectOption('fit');await added.locator('[name=actual_price]').fill('2100000');
+    await managerPhone.getByRole('button',{name:'Обновить результаты'}).click();
+    assert.equal(await added.locator('[name=actual_price]').inputValue(),'2100000');
+    await added.getByRole('button',{name:'Сохранить звонок'}).click();await added.getByText('История звонков · 1').waitFor();
+  }
+  const sourceButton=channel==='stock'?managerPhone.locator('[data-flow="source"][data-value="stock:0"]'):managerPhone.locator('.src-lot [data-domain="edit"]');
   await sourceButton.click();await managerPhone.locator('#domainOptionForm').waitFor();
   assert.equal(await managerPhone.locator('#domain-purchase').inputValue(),channel==='stock'?'2200000':'2400000');
   await managerPhone.locator('[data-domain="cancel"]').click();

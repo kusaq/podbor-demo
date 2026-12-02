@@ -10,7 +10,7 @@ window.createMiniWork=function(ctx){
   record=detail.request;ctx.merge(record);
   await Promise.all([flow.load(id,preferredThread),domain.load(id)]);
  };
- const flow=window.PodborWorkflow({...ctx,request:()=>record,domain:()=>domain,isBusy:()=>false,formatError:ctx.errorText,refreshCard:refresh});
+ const flow=window.PodborWorkflow({...ctx,mobileSourceHtml:window.mobileSourceHtml,request:()=>record,domain:()=>domain,isBusy:()=>false,formatError:ctx.errorText,refreshCard:refresh});
  const domain=window.PodborDomain.create({...ctx,flowHtml:flow.inboxHtml,optionChannel:flow.optionChannel,extended:flow.extended,savePhotos:flow.savePhotos,photoPicker:flow.photoPicker,
   existingPhotos:flow.existingPhotos,isBusy:flow.busy,beforeMutation:()=>true,refreshRequest:refresh,afterSent:async()=>{
    await refresh();ctx.sent();
@@ -23,12 +23,22 @@ window.createMiniWork=function(ctx){
    finally{if(version===ticket){loading=false;ctx.render();}}
   },
   focusSection(section){
+   if(flow.openSection(section))return;
    if(section==='manual'){
     const add=ctx.root.querySelector('[data-domain="new"]');if(add){add.click();ctx.root.querySelector('#domainOptionForm')?.scrollIntoView({block:'start'});return;}
    }
    const find={dispatch:'#wf-dispatch',thread:'.wf-inbox',manual:'[data-domain="new"]',options:'.domain-options',order:'.order-card',offers:'[data-domain="download"],[data-domain="offer"]',feedback:'#wf-feedback',calls:'.lot-calls',price:'[data-domain="review"]'};
    const el=find[section]&&ctx.root.querySelector(find[section]);
    if(el){const details=el.closest('details');if(details)details.open=true;el.scrollIntoView({block:'start'});}
+  },
+  paneKey:()=>domain.getDraft()?'calculation':flow.paneKey(),
+  sourceBack(){
+   if(domain.getDraft()){
+    if(flow.busy()||domain.isBusy())return true;
+    if(!domain.hasDirty()||confirm('Закрыть расчёт без сохранения?'))ctx.root.querySelector('[data-domain="cancel"]')?.click();
+    return true;
+   }
+   return flow.closePane();
   },
   canCompose(){
    if(flow.busy()||domain.isBusy()){ctx.flash('Дождитесь сохранения');return false;}

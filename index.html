@@ -13,14 +13,15 @@
 <script defer src="vehicle-catalog.js?v=20261201"></script>
 <link rel="stylesheet" href="lot-tools.css?v=20261126">
 <script defer src="lot-tools.js?v=20261201"></script>
-<script defer src="lot-review.js?v=20261125routing"></script>
+<script defer src="lot-review.js?v=20261202sources"></script>
 <script defer src="supabase/functions/telegram-bot/offer-layout.js?v=20261201b"></script>
 <script defer src="pdf.js?v=20261130"></script>
-<script defer src="admin-workflow.js?v=20261202request"></script>
-<script defer src="admin-domain.js?v=20261202request"></script>
+<script defer src="admin-workflow.js?v=20261202sources"></script>
+<script defer src="admin-domain.js?v=20261202sources"></script>
 <script defer src="request-progress.js?v=20261201chat"></script>
-<script defer src="mini-work.js?v=20261202request"></script>
-<link rel="stylesheet" href="mini-work.css?v=20261202request">
+<script defer src="mini-sources.js?v=20261202sources"></script>
+<script defer src="mini-work.js?v=20261202sources"></script>
+<link rel="stylesheet" href="mini-work.css?v=20261202sources">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <style>
@@ -1489,7 +1490,7 @@ function render() {
   if (S.toast) h += '<div class="toast" role="status" aria-live="polite">' + ic('check', 'i-s') + '<span>' + esc(S.toast) + '</span></div>';
   app.innerHTML = (S.screen === 'login' || S.screen === 'noaccess' || S.screen === 'boot' ? '' : syncIndicator()) + h;
   app.querySelectorAll('.scroll').forEach(function (el) {
-    var identity=S.screen==='clientRecord'?S.clientKey:['request','requestNote','requestWishes'].includes(S.screen)?S.requestKey:S.screen==='composeOffer'?S.workId:S.screen==='work'?S.workId+'/'+(S.workPage||'all'):S.screen==='status'?S.stKey:S.screen==='callgroup'?S.callGroup:S.screen==='offer'?S.sel:'';
+    var identity=S.screen==='clientRecord'?S.clientKey:['request','requestNote','requestWishes'].includes(S.screen)?S.requestKey:S.screen==='composeOffer'?S.workId:S.screen==='work'?S.workId+'/'+(S.workPage||'all')+'/'+(miniWork?.paneKey()||'home'):S.screen==='status'?S.stKey:S.screen==='callgroup'?S.callGroup:S.screen==='offer'?S.sel:'';
     var k=el.dataset.k==='list'?'list':(el.dataset.k||S.screen)+':'+(identity||'');el.dataset.scrollKey=k;
     el.scrollTop=keep[k]||0;
   });
@@ -1562,7 +1563,7 @@ var A = {
   openClient: function(key){S.clientKey=key;S.clientDetail=null;S.clientDetailKey='';go('clientRecord');return loadClientRecord(key)},
   reloadClient: function(){return loadClientRecord(S.clientKey)},
   contactResult: function(result){S.contactResult=result;render()},
-  back: function(){if(S.screen==='composeOffer'&&S.stack.at(-1)==='work'){if(miniWork.isBusy())return;back();return;}if(S.screen==='work'||S.screen==='composeOffer'){if(!miniWork?.leave())return;back();if(S.screen==='request')A.loadRealOptions(S.workId);return;}if(S.crmStatusBusy)return;if(S.contactMode&&S.screen==='status'){if(!window.confirm('Закрыть без сохранения результата звонка?'))return;S.contactMode=false}back()},
+  back: function(){if(S.screen==='work'&&['suppliers','market','stock'].includes(S.workPage)&&miniWork?.sourceBack())return;if(S.screen==='composeOffer'&&S.stack.at(-1)==='work'){if(miniWork.isBusy())return;back();return;}if(S.screen==='work'||S.screen==='composeOffer'){if(!miniWork?.leave())return;back();if(S.screen==='request')A.loadRealOptions(S.workId);return;}if(S.crmStatusBusy)return;if(S.contactMode&&S.screen==='status'){if(!window.confirm('Закрыть без сохранения результата звонка?'))return;S.contactMode=false}back()},
   tab: function (v) { if(['work','composeOffer'].includes(S.screen)&&!miniWork?.leave())return;tab(v); if(v==='settings'&&online()&&!S.showExamples)return loadCompanySettings(); },
   companySettingsRefresh: loadCompanySettings,
   go: function (v) { go(v); },
@@ -1951,7 +1952,7 @@ async function openRequestWork(requestId,page){
     if(!miniWork.canCompose())return;
     go('composeOffer');return;
   }
-  if(!miniWork)miniWork=window.createMiniWork({root:app,api:call,esc,render,flash:say,errorText:errText,
+  if(!miniWork)miniWork=window.createMiniWork({root:app,api:call,esc,icon:ic,render,flash:say,errorText:errText,
     actor:()=>({...S.me,role:S.role}),merge:mergeCrmRequest,sent:()=>{tab('list');say('КП отмечено отправленным');loadCrmRequests().then(render);}
   });
   const screen=page==='compose'?'composeOffer':'work';

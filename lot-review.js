@@ -51,15 +51,22 @@ window.PodborLots=(()=>{
     });
     return '<details class="domain-box" id="lot-comparison"><summary>Сравнение лотов · '+cards.length+'</summary><p class="footnote">Допуски салона: год ±'+esc(tol.years||0)+', пробег +'+esc(tol.km||0)+' км, бюджет +'+esc(tol.pct||0)+'%.</p>'+(limited?'<label class="check"><input type="checkbox" data-show-outside> Показать также остальные лоты ('+(cards.length-matched)+')</label><p class="footnote">По фильтрам: '+matched+' из '+cards.length+'. Для цены сравниваются рублёвые предложения и цены клиенту.</p>':'')+'<div class="lot-grid">'+cards.join('')+'</div></details>';
   }
+  function callLink(l){
+    return /^\+?\d{10,15}$/.test(l.phone||'')?'<a class="btn small" href="tel:+'+esc(l.phone.replace(/^\+/,''))+'">Позвонить</a>':'';
+  }
+  function callStatus(l){return results[l.calls?.[0]?.result]||'Ожидает звонка';}
+  function callDetails(l,i,writable,draft){
+    return (l.calls?.length?'<details><summary>История звонков · '+l.calls.length+'</summary>'+l.calls.map(c=>'<p><b>'+esc(results[c.result])+'</b> · '+esc(stamp(c.created_at))+' · '+esc(c.actor)+(c.actual_price?' · '+esc(number(c.actual_price)+' '+l.currency):'')+(c.note?'<br>'+esc(c.note):'')+(c.next_call?'<br>Перезвонить '+esc(stamp(c.next_call)):'')+'</p>').join('')+'</details>':'')+
+        (writable?'<details'+(draft?' open':'')+'><summary>Записать звонок</summary><form data-lot-call="'+i+'"><fieldset class="fields"><label class="field">Результат<select required name="result"><option value="">Выберите итог</option>'+Object.entries(results).map(([v,n])=>'<option value="'+v+'"'+(draft?.result===v?' selected':'')+'>'+n+'</option>').join('')+'</select></label><label class="field">Цена со слов продавца, '+esc(l.currency)+'<input value="'+esc(draft?.actual_price)+'" type="number" step="0.01" min="0.01" max="100000000000" name="actual_price"></label><label class="field">Комментарий<input maxlength="1600" name="note" value="'+esc(draft?.note)+'"></label><label class="field">Следующий звонок<input type="datetime-local" name="next_call" value="'+esc(draft?.next_call)+'"></label></fieldset><button type="submit" class="btn small">Сохранить звонок</button></form></details>':'');
+  }
   function callQueue(list,writable=true){
     if(!list?.length)return '';
     const items=list.map((l,i)=>{
       const last=l.calls?.[0], price=last?.actual_price??l.purchase;
-      const contact=/^\+?\d{10,15}$/.test(l.phone||'')?'<a class="btn small" href="tel:+'+esc(l.phone.replace(/^\+/,''))+'">Позвонить</a>':'';
+      const contact=callLink(l);
       const link=/^https:\/\//i.test(l.link)?'<a class="btn small" target="_blank" rel="noreferrer" href="'+esc(l.link)+'">Открыть объявление</a>':'';
-      return '<article class="domain-box card"><b>'+esc(l.title)+'</b><p>'+esc(price?number(price)+' '+l.currency:'Цена по запросу')+' · '+esc(last?results[last.result]:'Ожидает звонка')+'</p><div class="row wrap">'+contact+link+'</div>'+
-        (l.calls?.length?'<details><summary>История звонков · '+l.calls.length+'</summary>'+l.calls.map(c=>'<p><b>'+esc(results[c.result])+'</b> · '+esc(stamp(c.created_at))+' · '+esc(c.actor)+(c.actual_price?' · '+esc(number(c.actual_price)+' '+l.currency):'')+(c.note?'<br>'+esc(c.note):'')+(c.next_call?'<br>Перезвонить '+esc(stamp(c.next_call)):'')+'</p>').join('')+'</details>':'')+
-        (writable?'<details><summary>Записать звонок</summary><form data-lot-call="'+i+'"><fieldset class="fields"><label class="field">Результат<select required name="result"><option value="">Выберите итог</option>'+Object.entries(results).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')+'</select></label><label class="field">Цена со слов продавца, '+esc(l.currency)+'<input type="number" step="0.01" min="0.01" max="100000000000" name="actual_price"></label><label class="field">Комментарий<input maxlength="1600" name="note"></label><label class="field">Следующий звонок<input type="datetime-local" name="next_call"></label></fieldset><button type="submit" class="btn small">Сохранить звонок</button></form></details>':'')+'</article>';
+      return '<article class="domain-box card"><b>'+esc(l.title)+'</b><p>'+esc(price?number(price)+' '+l.currency:'Цена по запросу')+' · '+esc(callStatus(l))+'</p><div class="row wrap">'+contact+link+'</div>'+
+        callDetails(l,i,writable)+'</article>';
     });
     return '<section class="lot-calls"><h3>Обзвон объявлений</h3>'+items.join('')+'</section>';
   }
@@ -71,5 +78,5 @@ window.PodborLots=(()=>{
     const key=JSON.stringify(p);if(form.dataset.payload!==key){form.dataset.payload=key;form.dataset.token=crypto.randomUUID();}
     await api('workflow.listing.call',{...p,token:form.dataset.token});return true;
   }
-  return {attrs,comparison,callQueue,saveCall};
+  return {attrs,comparison,callQueue,callDetails,callStatus,callLink,saveCall};
 })();
