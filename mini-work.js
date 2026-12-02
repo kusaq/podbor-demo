@@ -1,7 +1,7 @@
 'use strict';
 // A single request workspace within the Mini App. Identity always comes from its Telegram launch.
 window.createMiniWork=function(ctx){
- let record=null,ticket=0,loading=false,error='';
+ let record=null,incoming=null,ticket=0,loading=false,error='';
  const refresh=async(preferredThread)=>{
   if(!record)return;
   const id=record.id,version=ticket;
@@ -16,9 +16,9 @@ window.createMiniWork=function(ctx){
    await refresh();ctx.sent();
   }});
  return {
-  async open(id,preferredThread,onStart=ctx.render){
+  async open(id,preferredThread,onStart=ctx.render,item=null){
    const version=++ticket;
-   flow.reset();domain.reset();record={id};loading=true;error='';onStart();
+   flow.reset();domain.reset();record={id};incoming=item;loading=true;error='';onStart();
    try{await refresh(preferredThread);}catch(e){if(version===ticket)error=ctx.errorText(e);}
    finally{if(version===ticket){loading=false;ctx.render();}}
   },
@@ -54,7 +54,8 @@ window.createMiniWork=function(ctx){
   html(view){
    if(loading||!record)return '<div class="scroll"><p class="card" role="status">Загружаем подбор…</p></div>';
    if(error)return '<div class="scroll"><p class="card" role="alert">'+ctx.esc(error)+'</p><button class="btn" data-a="retryWork">Повторить загрузку</button></div>';
-   return '<div class="scroll mini-work">'+domain.requestHtml(view,record)+'</div>';
+   const body=view==='incoming'&&incoming?domain.incomingHtml(flow.incomingHtml(incoming)):domain.requestHtml(view,record);
+   return '<div class="scroll mini-work">'+body+'</div>';
   }
  };
 };

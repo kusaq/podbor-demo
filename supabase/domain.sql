@@ -154,6 +154,10 @@ begin
   elsif (select count(*) from public.request_options where request_id=r.id)>=100 then raise exception 'backend_limit'; end if;
   if coalesce(p->>'scenario','') not in ('rf','import') or length(coalesce(trim(p->>'title'),'')) not between 1 and 200 then raise exception 'backend_bad_data'; end if;
   inp:=p->'input'; if jsonb_typeof(inp)<>'object' then raise exception 'backend_bad_data'; end if;
+  if old.id is null and nullif(inp#>>'{vehicle,listing_url}','') is not null and exists (
+   select 1 from request_options existing where existing.request_id=r.id and not existing.archived
+    and coalesce(nullif(existing.input#>>'{vehicle,listing_url}',''),existing.source_name)=inp#>>'{vehicle,listing_url}'
+  ) then raise exception 'crm_conflict'; end if;
   if coalesce(inp->>'quote_mode','itemized')<>'itemized' or length(coalesce(inp->>'delivery_to',''))>160 or jsonb_typeof(coalesce(inp->'vehicle','{}'))<>'object' or length(coalesce(inp->'vehicle','{}')::text)>1600 then raise exception 'backend_bad_data'; end if;
   foreach item in array array['purchase','logistics','duty','recycling','documents','commission'] loop n:=coalesce((inp->>item)::numeric,0); if n<0 or n>100000000000 or n='NaN'::numeric then raise exception 'backend_bad_data'; end if; end loop;
   purchase:=(inp->>'purchase')::numeric; if purchase is null or purchase<=0 then raise exception 'backend_bad_data'; end if;

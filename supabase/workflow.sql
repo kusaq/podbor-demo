@@ -455,6 +455,51 @@ declare a app_users; r crm_requests; t bot_threads; m bot_messages; u app_users;
 begin
  select * into a from app_users where tg_id=p_actor and active and role in ('manager','owner','admin');
  if not found then raise exception 'crm_forbidden'; end if;
+ if p_action='incoming' then
+  return (
+   with active_requests as (
+    select q.id,q.client_name,q.model,q.updated_at from crm_requests q
+    where q.company_id=a.company_id and q.archived_at is null and q.status in ('search','think')
+     and (a.role<>'manager' or q.assigned_to=p_actor)
+   ), items as (
+    select q.id as request_id, 'listing' as kind, l.url as id, l.title, l.url as source,
+     case last_call.result when 'fit' then 'fill' when 'retry' then 'retry' else 'call' end as stage,
+     null::uuid as thread_id, coalesce(last_call.actual_price,l.purchase)::text as amount,l.currency,
+     last_call.next_call, coalesce(last_call.created_at,q.updated_at) as updated_at
+    from active_requests q join request_listings l on l.request_id=q.id
+    left join lateral (select c.* from listing_calls c where c.request_id=q.id and c.url=l.url
+     order by c.created_at desc,c.id limit 1) last_call on true
+    where last_call.result is distinct from 'reject' and not exists (
+     select 1 from request_options o where o.request_id=q.id and coalesce(nullif(o.input#>>'{vehicle,listing_url}',''),o.source_name)=l.url)
+    union all
+    select q.id,'reply',msg.id::text,coalesce(nullif(msg.parsed->>'model',''),q.model),
+     case when su.company_id=a.company_id then su.name else 'Поставщик '||right(md5(su.tg_id::text),6) end,
+     case when bot_pending_followup(th.id)='sent' then 'waiting' else 'quote' end,
+     th.id,msg.parsed->>'purchase',msg.parsed->>'currency',null,msg.created_at
+    from active_requests q join bot_threads th on th.request_id=q.id
+    join app_users su on su.tg_id=th.supplier_id
+    join bot_messages msg on msg.thread_id=th.id and msg.actor_id=th.supplier_id
+    where msg.option_id is null and coalesce(msg.parsed->>'kind','quote')='quote'
+    union all
+    select q.id,'price',o.id::text,o.title,
+     case when su.company_id=a.company_id then su.name when su.tg_id is not null then 'Поставщик '||right(md5(su.tg_id::text),6)
+      else coalesce(nullif(o.input#>>'{vehicle,listing_url}',''),o.source_name) end,
+     case o.approval when 'pending' then 'pending' when 'rejected' then 'revise' else 'review' end,
+     th.id,o.client_price::text,'RUB',null,o.updated_at
+    from active_requests q join request_options o on o.request_id=q.id
+    join dealer_settings ds on ds.company_id=a.company_id
+    left join bot_messages msg on msg.option_id=o.id
+    left join bot_threads th on th.id=msg.thread_id and th.request_id=q.id
+    left join app_users su on su.tg_id=th.supplier_id
+    where not o.archived and not (option_evaluation(o,ds)->>'can_send')::boolean
+   ), page_items as (
+    select i.*,q.client_name,q.model from items i join active_requests q on q.id=i.request_id
+    order by i.updated_at desc,i.request_id,i.kind,i.id limit 50 offset greatest(0,coalesce((p->>'page')::int,0))::bigint*50
+   )
+   select jsonb_build_object('items',coalesce((select jsonb_agg(to_jsonb(pi) order by pi.updated_at desc,pi.request_id,pi.kind,pi.id) from page_items pi),'[]'),
+    'total',(select count(*) from items))
+  );
+ end if;
  if p_action='catalog' then
   return jsonb_build_object('models',(select coalesce(jsonb_agg(jsonb_build_object('id',v.id,'country',v.country,'make',v.make,'model',v.model) order by v.make,v.model),'[]') from dealer_vehicle_models v where v.company_id=a.company_id));
  end if;

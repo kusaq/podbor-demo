@@ -13,15 +13,15 @@
 <script defer src="vehicle-catalog.js?v=20261201"></script>
 <link rel="stylesheet" href="lot-tools.css?v=20261126">
 <script defer src="lot-tools.js?v=20261201"></script>
-<script defer src="lot-review.js?v=20261202sources"></script>
+<script defer src="lot-review.js?v=20261202incoming"></script>
 <script defer src="supabase/functions/telegram-bot/offer-layout.js?v=20261201b"></script>
 <script defer src="pdf.js?v=20261130"></script>
-<script defer src="admin-workflow.js?v=20261202sources"></script>
-<script defer src="admin-domain.js?v=20261202sources"></script>
+<script defer src="admin-workflow.js?v=20261202incoming"></script>
+<script defer src="admin-domain.js?v=20261202incoming"></script>
 <script defer src="request-progress.js?v=20261201chat"></script>
 <script defer src="mini-sources.js?v=20261202sources"></script>
-<script defer src="mini-work.js?v=20261202sources"></script>
-<link rel="stylesheet" href="mini-work.css?v=20261202sources">
+<script defer src="mini-work.js?v=20261202incoming"></script>
+<link rel="stylesheet" href="mini-work.css?v=20261202incoming">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <style>
@@ -414,7 +414,7 @@ var MM = [
 var RES = { ok: ['правда', 'good'], soft: ['допустимо', 'warn'], hard: ['не подходит', 'bad'], fake: ['фейк', 'bad'] };
 var META = {
   lead: ['Новая заявка', ''], newreq: ['Новый запрос', 'Алексей Морозов'], supcheck: ['Запрос поставщикам', ''], card: ['Toyota Camry', ''],
-  calls: ['Обзвон', 'Toyota Camry'], reply: ['Ответ П-07', 'Япония'], client: ['Предложение', 'Алексей Морозов'], status: ['Статус клиента', ''],
+  reply: ['Ответ П-07', 'Япония'], client: ['Предложение', 'Алексей Морозов'], status: ['Статус клиента', ''],
   feedback: ['Клиенты', ''], approve: ['Подтверждение цен', ''], more: ['Профиль', ''], settings: ['Настройки', ''], supplier: ['Бот подбора', 'Демосценарий без рассылки'], access: ['Доступы', ''], user: ['Пользователь', '']
 };
 
@@ -994,7 +994,7 @@ function vCard() {
   if (!S.fold.market) {
     if (S.marketOn) {
       h += CALL_IDS.filter(function (id) { return !dropped(BY[id]); }).map(function (id) { return vcard(BY[id], BY[id].src); }).join('');
-      if (doneN < 3) h += '<button class="btn b-pri" data-a="go" data-v="calls">' + ic('phone') + 'Обзвонить</button>';
+      if (doneN < 3) h += '<button class="btn b-pri" data-a="go" data-v="demoCalls">' + ic('phone') + 'Обзвонить</button>';
     } else h += '<div class="card"><span class="cm">Собираем объявления</span></div>';
   }
   h += '<div class="note" style="background:var(--border-soft);color:var(--text-2)">' + ic('dash', 'i-s') + '<span>Ещё нашлась Camry XV80 2025 за 4 120 000 ₽. Это другое поколение, в подбор не входит</span></div></div>';
@@ -1057,21 +1057,70 @@ function vApprove() {
   }).join('') + '</div>';
 }
 
-function vCalls() {
-  var groups=visibleRequests();
-  return '<div class="scroll" data-k="callgroups"><h2>Обзвон по заявкам</h2><p class="cm">Выберите заявку, затем проверьте её варианты.</p>'+(groups.length?'<div class="group">'+groups.map(function(r){return '<button class="li" data-a="callGroup" data-v="'+esc(r.key)+'"><span class="cand-b"><b>'+esc(r.title)+'</b><span class="cm">'+esc(S.cls[r.key].name)+' · '+esc(r.mgr||'Без ответственного')+'</span><span class="cm">Открыть варианты для проверки</span></span>'+ic('next','i-s')+'</button>'}).join('')+'</div>':'<div class="card">Заявок для обзвона пока нет</div>')+'</div>';
+const incomingSteps={
+  call:'Связаться с продавцом',retry:'Перезвонить продавцу',fill:'Заполнить лот',
+  quote:'Рассчитать цену клиенту',waiting:'Ждём ответ поставщика',review:'Согласовать цену',
+  revise:'Пересмотреть цену',pending:'Цена на согласовании'
+};
+const incoming={items:[],page:0,total:0,busy:false,error:'',ticket:0};
+function incomingSource(value){
+  if(!/^https:\/\//i.test(value||''))return value||'Ручной подбор';
+  try{
+    const host=new URL(value).hostname.replace(/^www\./,'');
+    if(host==='auto.ru'||host.endsWith('.auto.ru'))return 'Авто.ру';
+    if(host==='avito.ru'||host.endsWith('.avito.ru'))return 'Авито';
+    return host;
+  }catch{return 'Объявление';}
 }
-function vCallGroup(){
- var r=REQS.filter(function(r){return r.key===S.callGroup})[0];
- if(!r)return '<div class="scroll"><p>Заявка недоступна</p></div>';
- if(!r.custom)return '<div class="scroll"><p class="cm">Учебная группа · '+esc(r.title)+'</p>'+(r.key==='camry'?'<button class="btn" data-a="go" data-v="demoCalls">Открыть учебные карточки</button>':'<p>В этом примере нет карточек для обзвона</p>')+'</div>';
- return '<div class="scroll"><h2>'+esc(r.title)+'</h2><p class="cm">Проверка вариантов этой заявки. Результат сохраняется в истории CRM.</p>'+(S.callGroupBusy?'<p role="status">Загружаем варианты…</p>':'')+(S.callGroupError?'<div class="card" role="alert">'+esc(S.callGroupError)+'<button class="btn" data-a="reloadCallGroup">Повторить</button></div>':'')+window.PodborLots.callQueue(S.callListings||[],['search','think'].includes(r.status||S.cls[r.key]?.status||'search'))+(S.callOptions||[]).map(function(o){var result=(S.callResults||{})[o.id];var phone=String(o.source_name||'').match(/(?:\+7|8)[ ()-]*[0-9][0-9 ()-]{8,}[0-9]/);phone=phone?phone[0].replace(/\D/g,''):'';if(phone.length===11&&phone[0]==='8')phone='7'+phone.slice(1);return '<article class="card"><b>'+esc(o.title)+'</b><span class="cm">'+esc(o.source_name||'Источник не указан')+'</span><p>'+esc(o.description||'')+'</p><span>Себестоимость '+rub(o.total_cost)+'</span>'+(phone&&phone.length===11?'<a class="btn white" href="tel:+'+phone+'">Позвонить поставщику</a>':'<span class="cm">Телефон поставщика не указан в источнике варианта</span>')+(result?'<p class="call-result">'+esc(result)+'</p>':'<p class="cm">Ещё не проверен</p>')+'<div class="wrap"><button class="btn b-sm" data-a="callOutcome" data-v="'+esc(o.id)+'" data-result="Соответствует">Соответствует</button><button class="btn b-sm" data-a="callOutcome" data-v="'+esc(o.id)+'" data-result="Не соответствует">Не соответствует</button><button class="btn b-sm" data-a="callOutcome" data-v="'+esc(o.id)+'" data-result="Нет ответа">Нет ответа</button></div></article>'}).join('')+(!S.callGroupBusy&&!S.callGroupError&&!(S.callListings||[]).length&&!(S.callOptions||[]).length?'<div class="card">Вариантов для обзвона пока нет. Добавьте их к этой заявке в CRM.</div>':'')+'</div>';
+function incomingCard(item,action,value){
+  const source=incomingSource(item.source),step=incomingSteps[item.stage];
+  const context=[item.client_name,item.model].filter(Boolean).join(' · ');
+  const price=item.amount>0?Number(item.amount).toLocaleString('ru-RU')+' '+(item.currency==='RUB'?'₽':item.currency||''):'';
+  return '<button class="incoming-card" data-a="'+action+'" data-v="'+esc(value)+'">'+
+    '<span class="incoming-source">'+esc(source)+'</span><strong>'+esc(item.title)+'</strong>'+
+    '<span class="cm">'+esc(context)+'</span>'+
+    (price?'<span class="incoming-price">'+(item.kind==='price'?'Цена клиенту':item.kind==='reply'?'Цена поставщика':'Цена продавца')+' · '+esc(price)+'</span>':'')+
+    '<span class="incoming-step">'+ic(item.stage==='call'||item.stage==='retry'?'phone':item.kind==='reply'?'inbox':'list','i-s')+
+      esc(step)+(item.stage==='retry'&&item.next_call?' · '+esc(contactDate(item.next_call)):'')+ic('next','i-s')+'</span></button>';
 }
-async function loadCallGroup(){
- var r=REQS.filter(function(r){return r.key===S.callGroup})[0];if(!r||!r.crmId)return;
- var key=r.key;S.callGroupBusy=true;S.callGroupError='';render();
- try{var data=await Promise.all([call('backend.request.get',{request_id:r.crmId}),call('crm.detail',{id:r.crmId}),call('workflow.inbox',{request_id:r.crmId})]);if(S.callGroup!==key)return;S.callListings=data[2].manager_flow?data[2].listings||[]:[];S.callOptions=(data[0].options||[]).filter(function(o){return !o.archived});S.callResults={};(data[1].activity||[]).forEach(function(a){var match=String(a.data&&a.data.text||'').match(/^Обзвон \[([a-f0-9-]+)\] (.+)$/);if(match&&!S.callResults[match[1]])S.callResults[match[1]]=match[2];});}
- catch(e){if(S.callGroup===key)S.callGroupError=errText(e)}finally{if(S.callGroup===key){S.callGroupBusy=false;render();}}
+function demoIncoming(){
+  const cards=[],car=BY[CALL_IDS[S.callIdx]];
+  const context={client_name:S.cls.camry.name,model:'Toyota Camry',currency:'RUB'};
+  if(car&&S.marketOn)cards.push(incomingCard({...context,title:car.car,source:car.src,stage:'call',amount:car.total,kind:'listing'},'go','demoCalls'));
+  for(const id of CALL_IDS){
+    const c=BY[id];
+    if(!res(id)||dropped(c)||(S.picked[id]&&sendable(id)))continue;
+    cards.push(incomingCard({...context,title:c.car,source:c.src,stage:'quote',amount:c.total,kind:'listing'},'offer',id));
+  }
+  for(const supplier of SUPS){
+    const c=BY[supplier.cid];
+    if(!c||supplier.order>S.supArrived||(S.picked[c.id]&&sendable(c.id)))continue;
+    cards.push(incomingCard({...context,title:c.car,source:c.src,stage:priceState(c.id).k==='pending'?'pending':'quote',amount:c.total,kind:'reply'},'offer',c.id));
+  }
+  return cards.join('');
+}
+function vCalls(){
+  const live=online()&&!S.showExamples;
+  const cards=live?incoming.items.map((item,i)=>incomingCard(item,'openIncoming',i)).join(''):demoIncoming();
+  const toolbar=live?'<div class="row sb"><b>На доработке'+(!incoming.busy&&!incoming.error?' · '+incoming.total:'')+'</b>'+
+    '<button class="btn b-sm" data-a="refreshIncoming"'+(incoming.busy?' disabled':'')+'>Обновить</button></div>':'<b>Учебные предложения</b>';
+  const error=live&&incoming.error?'<div class="card" role="alert">'+esc(incoming.error)+'<button class="btn" data-a="refreshIncoming">Повторить</button></div>':'';
+  return '<div class="scroll incoming-list">'+toolbar+cards+error+
+    (live&&incoming.busy?'<p role="status">Загружаем предложения…</p>':'')+
+    (!cards&&(!live||(!incoming.busy&&!error))?'<div class="card"><b>Предложений на доработку пока нет</b><span class="cm">Здесь появятся объявления продавцов и ответы поставщиков по активным заявкам.</span></div>':'')+
+    (live&&(incoming.page>0||(incoming.page+1)*50<incoming.total)?'<div class="row sb"><button class="btn b-sm" data-a="incomingPage" data-v="-1"'+(incoming.busy||!incoming.page?' disabled':'')+'>Назад</button><span>Страница '+(incoming.page+1)+'</span><button class="btn b-sm" data-a="incomingPage" data-v="1"'+(incoming.busy||(incoming.page+1)*50>=incoming.total?' disabled':'')+'>Далее</button></div>':'')+'</div>';
+}
+async function loadIncoming(page=0){
+  if(!online()||S.showExamples)return;
+  const ticket=++incoming.ticket;
+  Object.assign(incoming,{items:[],busy:true,error:'',page,total:0});render();
+  try{
+    const data=await call('workflow.incoming',{page});
+    if(ticket!==incoming.ticket)return;
+    if(page&&!data.items.length)return loadIncoming(Math.max(0,Math.ceil(data.total/50)-1));
+    incoming.items=data.items;incoming.total=data.total;
+  }catch(e){if(ticket===incoming.ticket)incoming.error=errText(e);}
+  finally{if(ticket===incoming.ticket){incoming.busy=false;if(S.screen==='calls')render();}}
 }
 function vDemoCalls() {
   var h = '<div class="scroll">';
@@ -1346,7 +1395,7 @@ function vFeedback(){
 function isAdmin() { return S.me ? S.me.role === 'admin' : !online() && (S.role === 'admin' || S.demoAdmin === true); }
 function vCabinets() {
   var options = [
-    ['manager', 'Менеджер', 'Запросы, подбор, обзвон, клиенты и предложения', 'list'],
+    ['manager', 'Менеджер', 'Запросы, клиенты и входящие предложения', 'list'],
     ['owner', 'Владелец', 'Все запросы, подтверждение цен и настройки', 'shield'],
     ['supplier', 'Поставщик', 'Пример получения запроса и ответа с вариантом', 'box'],
     ['admin', 'Администратор', 'Пользователи и управление доступами', 'key']
@@ -1555,7 +1604,7 @@ function vUser() {
 function vBoot() { return '<div class="auth" style="justify-content:center"><div class="wm">подбор</div><p class="auth-s">Проверяем доступ</p></div>'; }
 
 var miniWork=null;
-var VIEWS = {requestWishes:requestWishes,requestNote:requestMessage,composeOffer:()=>miniWork.html('compose'),work:function(){return miniWork?miniWork.html(S.workPage):'<div class="scroll"></div>';}, clientRecord:vClientRecord,clientHistory:vClientHistory,callgroup:vCallGroup,demoCalls:vDemoCalls, desktopLogin: vDesktopLogin, offerArchive: vOfferArchive, savedOffer: vSavedOffer, request: vRequest, cabinets: vCabinets, boot: vBoot, noaccess: vNoAccess, access: vAccess, user: vUser,  login: vLogin, list: vList, lead: vLead, newreq: vNew, supcheck: vSupcheck, card: vCard, offer: vOffer, approve: vApprove, calls: vCalls, reply: vReply, client: vClient, status: vStatus, feedback: vFeedback, more: vMore, settings: vSettings, supplier: vSupplier };
+var VIEWS = {requestWishes:requestWishes,requestNote:requestMessage,composeOffer:()=>miniWork.html('compose'),work:function(){return miniWork?miniWork.html(S.workPage):'<div class="scroll"></div>';}, clientRecord:vClientRecord,clientHistory:vClientHistory,demoCalls:vDemoCalls, desktopLogin: vDesktopLogin, offerArchive: vOfferArchive, savedOffer: vSavedOffer, request: vRequest, cabinets: vCabinets, boot: vBoot, noaccess: vNoAccess, access: vAccess, user: vUser,  login: vLogin, list: vList, lead: vLead, newreq: vNew, supcheck: vSupcheck, card: vCard, offer: vOffer, approve: vApprove, calls: vCalls, reply: vReply, client: vClient, status: vStatus, feedback: vFeedback, more: vMore, settings: vSettings, supplier: vSupplier };
 
 /* ---------- рендер ---------- */
 function header(screen, hasBack) {
@@ -1563,13 +1612,13 @@ function header(screen, hasBack) {
   if(screen==='list'&&managerListActive())return mobileListHead(hasBack,'Запросы');
   var owner = S.role === 'owner';
   var m = META[screen] || ['', ''];
-  if(screen==='calls')m=['Обзвон','Группы по заявкам'];if(screen==='callgroup')m=['Обзвон заявки','Проверка вариантов'];if(screen==='demoCalls')m=['Учебный обзвон','Toyota Camry'];
+  if(screen==='calls')m=['Входящие предложения',''];if(screen==='demoCalls')m=['Учебный обзвон','Toyota Camry'];
   if(screen==='clientRecord')m=['Карточка клиента',''];
   if(screen==='clientHistory')m=['История клиента',S.cls[S.clientKey]?.name];
   if (screen === 'desktopLogin') m = ['Вход на компьютере', 'CRM и команда'];
   if (screen === 'offerArchive') m = ['Версии КП', 'Сохранённые предложения'];
   if (screen === 'savedOffer') m = ['Коммерческое предложение', 'Сохранённая версия'];
-  if (screen === 'work') m=[workTitles[S.workPage]||'Подбор по заявке',REQS.find(r=>r.crmId===S.workId)?.title||'Подбор по заявке'];
+  if (screen === 'work') m=S.workIncoming?[S.workIncoming.title,S.workIncoming.client_name]:[workTitles[S.workPage]||'Подбор по заявке',REQS.find(r=>r.crmId===S.workId)?.title||'Подбор по заявке'];
   if(screen==='composeOffer')m=['Составить КП',REQS.find(r=>r.crmId===S.workId)?.title||''];
   if(screen==='requestNote'||screen==='requestWishes')m=[screen==='requestNote'?'Исходное сообщение':'Пожелания к машине',REQS.find(r=>r.key===S.requestKey)?.title||''];
   if(screen==='request')m=['Заявка клиента',''];
@@ -1593,7 +1642,7 @@ function tabsBar() {
   var owner = S.role === 'owner';
   var tabs = S.role === 'admin' ? [['cabinets', 'Кабинеты', 'car'], ['access', 'Доступы', 'key'], ['settings', 'Настройки', 'sliders'], ['more', 'Профиль', 'user']]
     : owner ? [['list', 'Запросы', 'list'], ['feedback', 'Клиенты', 'users'], ['settings', 'Настройки', 'sliders'], ['more', 'Профиль', 'user']]
-    : [['list','Запросы','list'],['feedback','Клиенты','users'],['calls','Обзвон','phone'],['more','Профиль','user']];
+    : [['list','Запросы','list'],['feedback','Клиенты','users'],['calls','Входящие','inbox'],['more','Профиль','user']];
   var cur = S.stack.length ? S.stack[0] : S.screen;
   return '<nav class="tabs" aria-label="Разделы">' + tabs.map(function (t) {
     return '<button class="tab ' + (cur === t[0] ? 'on' : '') + '" data-a="tab" data-v="' + t[0] + '" aria-label="' + t[1] + '"' + (cur === t[0] ? ' aria-current="page"' : '') + '>' + ic(t[2]) + '<span>' + t[1] + '</span></button>';
@@ -1626,7 +1675,7 @@ function render() {
   if (S.toast) h += '<div class="toast" role="status" aria-live="polite">' + ic('check', 'i-s') + '<span>' + esc(S.toast) + '</span></div>';
   app.innerHTML = (S.screen === 'login' || S.screen === 'noaccess' || S.screen === 'boot' ? '' : syncIndicator()) + h;
   app.querySelectorAll('.scroll').forEach(function (el) {
-    var identity=['clientRecord','clientHistory'].includes(S.screen)?S.clientKey:['request','requestNote','requestWishes'].includes(S.screen)?S.requestKey:S.screen==='composeOffer'?S.workId:S.screen==='work'?S.workId+'/'+(S.workPage||'all')+'/'+(miniWork?.paneKey()||'home'):S.screen==='status'?S.stKey:S.screen==='callgroup'?S.callGroup:S.screen==='offer'?S.sel:'';
+    var identity=['clientRecord','clientHistory'].includes(S.screen)?S.clientKey:['request','requestNote','requestWishes'].includes(S.screen)?S.requestKey:S.screen==='composeOffer'?S.workId:S.screen==='work'?S.workId+'/'+(S.workIncoming?.id||S.workPage||'all')+'/'+(miniWork?.paneKey()||'home'):S.screen==='status'?S.stKey:S.screen==='offer'?S.sel:'';
     var k=el.dataset.k==='list'?'list':(el.dataset.k||S.screen)+':'+(identity||'');el.dataset.scrollKey=k;
     el.scrollTop=keep[k]||0;
   });
@@ -1699,13 +1748,13 @@ function setCl(key, patch) { var cls = Object.assign({}, S.cls); cls[key] = Obje
 
 /* ---------- действия ---------- */
 var A = {
-  callGroup: function(key){S.callGroup=key;S.callListings=[];S.callOptions=[];S.callResults={};S.callGroupError='';go('callgroup');return loadCallGroup();},
-  reloadCallGroup: loadCallGroup,
-  callOutcome: async function(id,el){if(S.callSaving)return;var r=REQS.filter(function(r){return r.key===S.callGroup})[0];if(!r||!r.crmId||!(S.callOptions||[]).some(function(o){return o.id===id}))return;S.callSaving=true;el.disabled=true;try{await call('crm.comment',{id:r.crmId,text:'Обзвон ['+id+'] '+el.dataset.result});await loadCallGroup();say('Результат проверки сохранён')}catch(e){say(errText(e))}finally{S.callSaving=false;el.disabled=false}},
+  openIncoming: function(index){const item=incoming.items[Number(index)];if(item)return openRequestWork(item.request_id,'incoming',item);},
+  refreshIncoming: function(){return loadIncoming(incoming.page);},
+  incomingPage: function(delta){return loadIncoming(incoming.page+Number(delta));},
   openClient: function(key){useClientMatch(key);S.clientKey=key;S.clientDetail=null;S.clientDetailKey='';go('clientRecord');return loadClientRecord(key)},
   reloadClient: function(){return loadClientRecord(S.clientKey)},
-  back: function(){if(S.screen==='work'&&['suppliers','market','stock'].includes(S.workPage)&&miniWork?.sourceBack())return;if(S.screen==='composeOffer'&&S.stack.at(-1)==='work'){if(miniWork.isBusy())return;back();return;}if(S.screen==='work'||S.screen==='composeOffer'){if(!miniWork?.leave())return;back();if(S.screen==='request')A.loadRealOptions(S.workId);return;}if(S.crmStatusBusy)return;if(S.contactMode&&S.screen==='status'){if(!window.confirm('Закрыть без сохранения результата звонка?'))return;S.contactMode=false}back()},
-  tab: function (v) { if(['work','composeOffer'].includes(S.screen)&&!miniWork?.leave())return;if(v==='feedback')S.showExamples=false;tab(v); if(v==='feedback')updateListMatches('clients'); if(v==='settings'&&online()&&!S.showExamples)return loadCompanySettings(); },
+  back: function(){if(S.screen==='work'&&['suppliers','market','stock'].includes(S.workPage)&&miniWork?.sourceBack())return;if(S.screen==='composeOffer'&&S.stack.at(-1)==='work'){if(miniWork.isBusy())return;back();return;}if(S.screen==='work'||S.screen==='composeOffer'){if(!miniWork?.leave())return;back();if(S.screen==='request')A.loadRealOptions(S.workId);if(S.screen==='calls')return loadIncoming(incoming.page);return;}if(S.crmStatusBusy)return;if(S.contactMode&&S.screen==='status'){if(!window.confirm('Закрыть без сохранения результата звонка?'))return;S.contactMode=false}back()},
+  tab: function (v) { if(['work','composeOffer'].includes(S.screen)&&!miniWork?.leave())return;if(v==='feedback')S.showExamples=false;tab(v); if(v==='calls')return loadIncoming(); if(v==='feedback')updateListMatches('clients'); if(v==='settings'&&online()&&!S.showExamples)return loadCompanySettings(); },
   companySettingsRefresh: loadCompanySettings,
   go: function (v) { go(v); },
   cabinets: function () { if(['work','composeOffer'].includes(S.screen)&&!miniWork?.leave())return;if (isAdmin()){S.role='admin';tab('cabinets');} },
@@ -1962,12 +2011,7 @@ app.addEventListener('keydown',function(e){
 app.addEventListener('submit',function(e){
   if(e.target.id==='leadForm'){e.preventDefault();A.leadCreate();}
 });
-app.addEventListener('submit',async function(event){
- const form=event.target;if(S.screen!=='callgroup'||!form.matches('form[data-lot-call]'))return;event.preventDefault();
- const r=REQS.find(x=>x.key===S.callGroup);if(!r?.crmId||S.callSaving)return;
- const button=form.querySelector('button[type="submit"]');S.callSaving=true;button.disabled=true;
- try{if(await window.PodborLots.saveCall(form,S.callListings,r.crmId,call)){await loadCallGroup();say('Звонок сохранён');}}catch(e){say(errText(e));}finally{S.callSaving=false;button.disabled=false;}
-});
+
 app.addEventListener('click',async function(e){
   const link=e.target.closest('[data-customer-call]');
   if(!link)return;
@@ -2105,7 +2149,7 @@ function uploadLetterhead(file) {
 
 A.composeOffer=function(id){return openRequestWork(id,'compose');};
 A.openWorkCrm=function(id,button){return openRequestWork(id,button?.dataset.page||'order');};
-async function openRequestWork(requestId,page){
+async function openRequestWork(requestId,page,item=null){
   if(!online()||!requestId||S.me?.role==='supplier')return;
   if(page==='compose'&&S.screen==='work'){
     if(!miniWork.canCompose())return;
@@ -2115,17 +2159,17 @@ async function openRequestWork(requestId,page){
     actor:()=>({...S.me,role:S.role}),merge:mergeCrmRequest,sent:()=>{tab('list');say('КП отмечено отправленным');loadCrmRequests().then(render);}
   });
   const screen=page==='compose'?'composeOffer':'work';
-  S.workId=requestId;
+  S.workIncoming=item;S.workId=requestId;
   if(screen==='work')S.workPage=page;
   const d=S.realRequestId===requestId&&S.realDelivery;
   const related=new URLSearchParams(location.search);
   const preferred=related.get('request')===requestId&&related.get('thread')||d?.threads?.find(t=>t.replied)?.id;
   const section=S.workSection;
   S.workSection='';
-  await miniWork.open(requestId,preferred,()=>S.screen===screen?render():go(screen));
+  await miniWork.open(requestId,item?.thread_id||preferred,()=>S.screen===screen?render():go(screen),item);
   if(section&&S.screen==='work'&&S.workId===requestId)miniWork.focusSection(section);
 }
-A.retryWork=function(){return openRequestWork(S.workId,S.screen==='composeOffer'?'compose':S.workPage);};
+A.retryWork=function(){return openRequestWork(S.workId,S.screen==='composeOffer'?'compose':S.workPage,S.workIncoming);};
 A.loadRealOptions = function (requestId) {
   if (!online()) return;
   var ticket = S.realOptionsTicket = (S.realOptionsTicket || 0) + 1; if(S.realRequestId !== requestId) S.realOptions = [];

@@ -48,6 +48,9 @@ begin
  select id into img from supplier_photos where job_id=801;
  a:=crm_workflow(81101,'inbox',jsonb_build_object('request_id',rid));
  if jsonb_array_length(a->'threads')<>2 or a::text not like '%Camry 2022%' then raise exception 'missing inbox'; end if;
+ a:=crm_workflow(81101,'incoming','{}');
+ if a->>'total'<>'1' or a#>>'{items,0,id}'<>msg::text or a#>>'{items,0,kind}'<>'reply' then raise exception 'unprocessed supplier quote missing'; end if;
+ if crm_workflow(81107,'incoming','{}')->>'total'<>'0' or crm_workflow(81103,'incoming','{}')->>'total'<>'0' then raise exception 'incoming scope'; end if;
  begin perform crm_workflow(81103,'photo',jsonb_build_object('request_id',rid,'id',img));raise exception 'cross-company photo';exception when raise_exception then if sqlerrm<>'crm_not_found' then raise;end if;end;
  begin perform crm_workflow(81107,'inbox',jsonb_build_object('request_id',rid));raise exception 'wrong manager';exception when raise_exception then if sqlerrm<>'crm_not_found' then raise;end if;end;
  a:=jsonb_build_object('request_id',rid,'thread_id',th,'text','Какой срок поставки?','token',gen_random_uuid());
@@ -56,6 +59,7 @@ begin
  a:=jsonb_build_object('request_id',rid,'message_id',msg,'terms_revision',1,'photos',jsonb_build_array(img),'option',draft);
  result:=crm_workflow(81101,'option.fromReply',a);oid:=(result->>'id')::uuid;
  if (select total_cost from request_options where id=oid)<>875000 then raise exception 'wrong supplier calculation'; end if;
+ if crm_workflow(81101,'incoming','{}')->>'total'<>'0' then raise exception 'ready quote still incoming'; end if;
  begin perform crm_workflow(81101,'option.fromReply',a);raise exception 'duplicate option';exception when raise_exception then if sqlerrm<>'crm_conflict' then raise;end if;end;
  offer:=crm_backend(81101,'offer.create',jsonb_build_object('request_id',rid,'option_ids',jsonb_build_array(oid)))->'offer';
  if offer->'model'->'cars'->0->'photo_ids'<>jsonb_build_array(img) or offer->'model' is null then raise exception 'offer photos';end if;
@@ -72,6 +76,10 @@ begin
  if (select model->'cars'->0->'photo_ids' from request_offers where id=(offer->>'id')::uuid)<>jsonb_build_array(img) then raise exception 'old PDF photos changed'; end if;
  perform crm_workflow(81101,'listing.save',jsonb_build_object('request_id',rid,'url','https://example.org/camry','title','Camry','purchase',1000000));
  if crm_workflow(81101,'inbox',jsonb_build_object('request_id',rid))->'listings'->0->>'title'<>'Camry' then raise exception 'listing lost'; end if;
+ if crm_workflow(81101,'incoming','{}')#>>'{items,0,stage}' is distinct from 'call' then raise exception 'new listing missing'; end if;
+ perform crm_workflow(81101,'listing.save',jsonb_build_object('request_id',rid,'url','https://example.org/rejected','title','Продано'));
+ perform crm_workflow(81101,'listing.call',jsonb_build_object('request_id',rid,'url','https://example.org/rejected','token',gen_random_uuid(),'result','reject'));
+ if exists(select 1 from jsonb_array_elements(crm_workflow(81101,'incoming','{}')->'items') i where i->>'id'='https://example.org/rejected') then raise exception 'rejected listing still incoming'; end if;
  if not exists(select 1 from crm_requests where id=rid and status='think' and next_contact_at>=now()+interval '1 day') then raise exception 'feedback date missing';end if;
  update crm_requests set next_contact_at=now()-interval '1 hour' where id=rid;
  perform workflow_queue_due();perform workflow_queue_due();
@@ -90,6 +98,7 @@ begin
  if (select count(*) from crm_activity where request_id=rid and kind='car.chosen')<>1 or
     (select status from crm_requests where id=rid)<>'won' then raise exception 'car choice not saved once';end if;
  if exists(select 1 from workflow_due where request_id=rid) then raise exception 'closed request still due';end if;
+ if crm_workflow(81101,'incoming','{}')->>'total'<>'0' then raise exception 'closed request still incoming'; end if;
 end $$;
 select 'PASS request retry, brand matching, parallel sources, privacy, photos and album dedup, terms, partial offer, reminder dedup and client outcome' as result;
 rollback;

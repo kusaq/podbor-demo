@@ -95,6 +95,33 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
       ((m.photos||[]).length?'<div class="wf-photos">'+m.photos.map((key,i)=>images.has(key)?'<img alt="Фото автомобиля" src="'+esc(images.get(key))+'">':action('photo','Фото '+(i+1),key)).join('')+'</div>':'')+
       (m.incoming?(m.option_id?(savedOption?.(m.option_id)||'<span class="status won">В подборе</span>'):writable&&(!m.parsed?.kind||m.parsed.kind==='quote')?action('use','Проверить и рассчитать',m.id):''):'')+'</li>').join('');
   }
+  function replyForm(){return '<form id="wf-reply"><label class="field">Ответ через бота<textarea data-wf="reply" required maxlength="2500" placeholder="Уточните состояние, цену или срок">'+esc(formValues.reply||'')+'</textarea></label><button class="btn small">Отправить поставщику</button></form>';}
+  function incomingHtml(item){
+    if(!inbox)return '<p role="alert">'+esc(error||'Не удалось загрузить предложение')+'</p><button class="btn" data-a="retryWork">Повторить</button>';
+    if(request()?.archived_at||!['search','think'].includes(request()?.status))return '<p class="card">Заявка закрыта</p>';
+    const t=inbox.threads?.find(t=>t.id===item.thread_id);
+    const message=item.kind==='reply'&&t?.messages?.find(m=>m.id===item.id);
+    const options=domain().options();
+    const option=item.kind==='listing'
+      ?options.find(o=>(o.input?.vehicle?.listing_url||o.source_name)===item.id)
+      :options.find(o=>o.id===(message?.option_id||item.id));
+    const conversation=t?'<details class="domain-box"><summary>Переписка с поставщиком</summary>'+
+      (t.followup?'<p>'+esc(window.requestProgress({threads:[t]},[],[]).rows[0].label)+'</p>':'')+
+      '<ol class="wf-log">'+conversationMessages(t,false)+'</ol>'+replyForm()+'</details>':'';
+    const alert=error?'<p role="alert" class="error">'+esc(error)+'</p>':'';
+    if(option)return alert+(option.archived?'<p class="card">Лот убран из подбора</p>':domain().optionCards([option],false)+conversation);
+    if(message&&!message.option_id)return alert+'<section class="domain-box"><h3>'+esc(t.name)+'</h3><div class="wf-message"><p>'+
+      esc(message.text||'Фото автомобиля')+'</p></div>'+action('use','Рассчитать цену клиенту',message.id,'primary')+'</section>'+conversation;
+    if(item.kind==='listing'){
+      const index=inbox.listings.findIndex(l=>l.link===item.id);
+      if(index!==-1){
+        const l=inbox.listings[index];
+        return alert+'<section class="lot-calls">'+window.PodborLots.listingCard(l,index,true)+'</section>'+
+          (l.calls?.[0]?.result==='fit'?action('source','Заполнить лот','manual:'+index,'primary'):'');
+      }
+    }
+    return '<p class="card">Предложение уже обработано или больше недоступно</p>';
+  }
   function inboxHtml(view,optionView){
     const alert=error?'<p role="alert" class="error">'+esc(error)+'</p>':'';
     if(!inbox)return alert+action('refresh',view&&view!=='suppliers'?'Повторить загрузку':'Загрузить ответы');
@@ -127,7 +154,7 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
     const filterPanel=inbox.lot_media&&writable?'<details class="domain-box"><summary>Фильтры подбора'+(Object.keys(spec.filters||{}).length?' · '+Object.keys(spec.filters).length:'')+'</summary><form id="wf-filters"><div class="lot-filter-fields">'+window.PodborLotTools.inputs(spec.filters)+'</div><button class="btn small" type="submit">Применить фильтры</button></form></details>':'';
     const supplierPanel='<section class="wf-inbox"><div class="row between"><h3>'+(waiting===1?'Ждём ответ на вопрос':waiting?'Ждём ответы на вопросы · '+waiting:'Ответили '+answered+' из '+threads.length)+'</h3>'+action('refresh','Обновить ответы')+'</div>'+alert+(writable?search:'')+
       (threads.length?'<label class="field">Диалог<select data-wf="thread">'+(!thread?'<option value="">Выберите поставщика</option>':'')+threads.map(t=>'<option value="'+esc(t.id)+'" '+(t.id===thread?'selected':'')+'>'+esc(t.name)+' · '+esc(t.code)+'</option>').join('')+'</select></label>':'<p class="footnote">Запрос поставщикам ещё не отправлен.</p>')+
-      (t?'<p class="footnote">'+(t.followup?'<b>'+esc(window.requestProgress({threads:[t]},[],[]).rows[0].label)+'</b> · ':'')+'Первый запрос · '+esc(states[t.delivery]||'Подготовлен')+'</p><ol class="wf-log">'+messages+'</ol>'+(writable?'<form id="wf-reply"><label class="field">Ответ через бота<textarea data-wf="reply" required maxlength="2500" placeholder="Уточните состояние, цену или срок">'+esc(v.reply||'')+'</textarea></label><button class="btn small">Отправить поставщику</button></form>':''):'')+
+      (t?'<p class="footnote">'+(t.followup?'<b>'+esc(window.requestProgress({threads:[t]},[],[]).rows[0].label)+'</b> · ':'')+'Первый запрос · '+esc(states[t.delivery]||'Подготовлен')+'</p><ol class="wf-log">'+messages+'</ol>'+(writable?replyForm():''):'')+
       '</section>';
     const result=orderHtml(inbox.order)+selection+feedback;
     if(view==='order')return alert+result;
@@ -339,5 +366,5 @@ window.PodborWorkflow = function({root=document.getElementById('admin'),api,esc,
     else return false;
     render();return true;
   }
-  return {closePane,openSection,paneKey:()=>pane==='thread'?'thread/'+thread:pane,savePhotos,optionChannel,extended:()=>!!inbox?.manager_flow,reset,load,networkLoad,networkHtml,policyHtml,deliveryHtml,inboxHtml,photoPicker,existingPhotos,dirty:()=>edited||callDrafts.size>0,busy:()=>busy};
+  return {closePane,openSection,paneKey:()=>pane==='thread'?'thread/'+thread:pane,savePhotos,optionChannel,extended:()=>!!inbox?.manager_flow,reset,load,networkLoad,networkHtml,policyHtml,deliveryHtml,inboxHtml,incomingHtml,photoPicker,existingPhotos,dirty:()=>edited||callDrafts.size>0,busy:()=>busy};
 };

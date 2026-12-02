@@ -215,9 +215,15 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  await bot.drain();
  const sendUpdate=keys(last(supplier)).find(b=>b.text==='Передать обновление менеджеру');
  assert(sendUpdate);assert(!bot.messages.some(m=>String(m.chat_id)===String(manager)&&m.text?.includes('Срок теперь 90 дней')));
- await managerPhone.getByText('Написать поставщику',{exact:true}).click();
- await managerPhone.locator('[data-wf="reply"]').fill('Уточните срок поставки');await managerPhone.getByRole('button',{name:'Отправить поставщику'}).click();
- await managerPhone.locator('.wf-log').getByText('Уточните срок поставки',{exact:true}).waitFor();
+ await managerPhone.getByText('Написать поставщику',{exact:true}).waitFor();
+ const openSupplierOffer=async()=>{
+  await managerPhone.goto(home);await managerPhone.getByRole('button',{name:'Входящие',exact:true}).click();
+  await managerPhone.locator('.incoming-card').filter({hasText:'Поставщик Япония'}).filter({hasText:'Рассчитать цену клиенту'}).click();
+  await managerPhone.getByText('Переписка с поставщиком',{exact:true}).click();
+ };
+ await openSupplierOffer();await managerPhone.locator('[data-wf="reply"]').fill('Уточните срок поставки');
+ await managerPhone.getByRole('button',{name:'Отправить поставщику'}).click();
+ await managerPhone.getByText('Ответ в очереди на отправку',{exact:true}).waitFor();
  await managerDesk.getByRole('button',{name:'Обновить ответы'}).click();await managerDesk.locator('.wf-log').getByText('Уточните срок поставки',{exact:true}).waitFor();
  // Exercise the real receiver and CRM projection. Supply the recognizer result at its boundary.
  await bot.drain();
@@ -261,7 +267,9 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  assert.equal(await received.getByRole('button',{name:'Проверить и рассчитать'}).count(),0);
  await managerPhone.getByRole('button',{name:'Составить КП',exact:true}).click();
  await managerPhone.getByText(/Пока нет готовых вариантов/).waitFor();await managerPhone.getByRole('button',{name:'Назад',exact:true}).click();
- await managerPhone.getByRole('button',{name:'Проверить и рассчитать'}).click();
+ await openSupplierOffer();
+ await managerPhone.locator('.wf-log').getByText('38 тысяч км',{exact:true}).waitFor();
+ await managerPhone.getByRole('button',{name:'Рассчитать цену клиенту'}).click();
  assert.equal(await managerPhone.locator('#domain-logistics').inputValue(),'50000');assert.equal(await managerPhone.locator('#domain-currency').inputValue(),'JPY');
  await managerPhone.getByRole('checkbox',{name:'Включить в КП'}).first().check();await managerPhone.locator('[data-upload-photos]').setInputFiles([{name:'Фото салона.jpg',mimeType:'image/jpeg',buffer:Buffer.from(jpeg,'base64')}]);
  await managerPhone.waitForFunction(()=>document.querySelectorAll('[data-wf-photo]:checked').length===2);await shot(managerPhone,'photo-review.png');
@@ -282,7 +290,8 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  await sourcePanel.locator('[data-wf="listingUrl"]').fill(listing);await sourcePanel.locator('[data-wf="listingTitle"]').fill('Camry в Москве');await sourcePanel.locator('[data-wf="listingPrice"]').fill('2450000');await sourcePanel.getByText('Характеристики объявления').click();await sourcePanel.locator('[data-wf=listing_generation]').fill('XV50');await sourcePanel.locator('[data-wf=listing_year]').fill('2017');await sourcePanel.getByRole('button',{name:'Сохранить объявление'}).click();
  await managerDesk.locator('[data-flow="source"][data-value="manual:0"]').waitFor({state:'attached'});await openSources();await shot(managerDesk,'manager-sources.png');
  await managerPhone.goto(home);await managerPhone.locator('[data-a="tab"][data-v="calls"]').click();
- await managerPhone.locator('[data-a="callGroup"][data-v="local-crm-'+rid+'"]').click();
+ const listingCard=managerPhone.locator('.incoming-card').filter({hasText:'Camry в Москве'});
+ await listingCard.getByText('Авто.ру',{exact:true}).waitFor();await listingCard.click();
  const mobileCall=managerPhone.locator('.lot-calls article').first();await mobileCall.getByText('Записать звонок').click();
  await mobileCall.locator('[name=result]').selectOption('retry');await mobileCall.locator('[name=next_call]').fill(new Date(Date.now()-86400000).toISOString().slice(0,16));
  await mobileCall.getByRole('button',{name:'Сохранить звонок'}).click();await mobileCall.getByText('История звонков · 1').waitFor();
@@ -296,7 +305,14 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  const callCard=managerDesk.locator('.lot-calls article').first();
  await callCard.getByText('Записать звонок').click();await callCard.locator('[name=result]').selectOption('fit');await callCard.locator('[name=actual_price]').fill('2400000');await callCard.locator('[name=note]').fill('Продавец подтвердил цену с доставкой');await callCard.getByRole('button',{name:'Сохранить звонок'}).click();
  await managerDesk.getByText('Звонок сохранён',{exact:true}).waitFor();await callCard.getByText('История звонков · 2').click();await callCard.getByText(/Продавец подтвердил цену/).waitFor();await shot(managerDesk,'calls.png');
- await openSources();await sourcePanel.getByRole('button',{name:'В расчёт'}).click();assert.equal(await managerDesk.locator('#domain-purchase').inputValue(),'2400000');await managerDesk.locator('#domain-client_price').fill('2900000');await managerDesk.locator('#domain-market_median').fill('2900000');await managerDesk.locator('#domainOptionForm button[type=submit]').click();
+ await managerPhone.getByRole('button',{name:'Назад',exact:true}).click();await listingCard.getByText('Заполнить лот').waitFor();
+ await listingCard.click();await managerPhone.getByRole('button',{name:'Заполнить лот'}).click();
+ assert.equal(await managerPhone.locator('#domain-purchase').inputValue(),'2400000');
+ await managerPhone.locator('#domain-client_price').fill('2900000');await managerPhone.locator('#domain-market_median').fill('2900000');
+ await managerPhone.locator('#domainOptionForm button[type=submit]').click();await managerPhone.getByText('Готов к КП',{exact:true}).waitFor();
+ await managerPhone.getByRole('button',{name:'Назад',exact:true}).click();
+ await managerPhone.getByText('Предложений на доработку пока нет').waitFor();assert.equal(await listingCard.count(),0);
+ await managerDesk.locator('[data-domain="reload"]').click();
  await managerDesk.waitForFunction(()=>document.querySelectorAll('[data-domain-select]').length===2);
  await managerDesk.getByText('Фильтры подбора',{exact:true}).click();
  const filters=managerDesk.locator('#wf-filters');await filters.locator('[data-lot-filter=year_from]').fill('2020');await filters.getByRole('button',{name:'Применить фильтры'}).click();
