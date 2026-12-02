@@ -129,7 +129,8 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  assert(eligibleFor('Camry').some(x=>x.name==='Поставщик Япония'));assert(eligibleFor('Тойота Камри').some(x=>x.name==='Поставщик Япония'));assert(!eligibleFor('Toyota Corolla').some(x=>x.name==='Поставщик Япония'));
  rpc('crm_workflow',{p_actor:actor,p_action:'terms.save',p:{id:String(second),revision:0,brands:['Toyota'],currency:'CNY',enabled:true,fees:{logistics:100000,duty:0,documents:0,recycling:0,commission:0}}});
  const managerPhone=await pageAt(root,manager,phone);await managerPhone.goto(home);
- const beforeDemo=bot.messages.length;await managerPhone.locator('[data-a="examples"][data-v="demo"]').click();await managerPhone.getByRole('button',{name:'Попробовать ответ поставщика'}).click();await managerPhone.getByRole('button',{name:'Есть вариант'}).click();await managerPhone.getByRole('button',{name:'Отправить пример ответа'}).click();await managerPhone.getByRole('button',{name:'Посмотреть ответ как менеджер'}).click();await managerPhone.getByRole('button',{name:'Добавить в подбор'}).click();await managerPhone.getByRole('button',{name:'Посмотреть ответ П-07'}).waitFor();assert.equal(bot.messages.length,beforeDemo);assert.equal(dbRead("select to_jsonb(count(*)) from crm_requests where created_by=:'manager'",{manager}),0);await managerPhone.goto(home);
+ const ownerDemo=await pageAt(root,actor,phone);await ownerDemo.goto(home);
+ const beforeDemo=bot.messages.length;await ownerDemo.locator('[data-a="examples"][data-v="demo"]').click();await ownerDemo.getByRole('button',{name:'Попробовать ответ поставщика'}).click();await ownerDemo.getByRole('button',{name:'Есть вариант'}).click();await ownerDemo.getByRole('button',{name:'Отправить пример ответа'}).click();await ownerDemo.getByRole('button',{name:'Посмотреть ответ как менеджер'}).click();await ownerDemo.getByRole('button',{name:'Добавить в подбор'}).click();await ownerDemo.getByRole('button',{name:'Посмотреть ответ П-07'}).waitFor();assert.equal(bot.messages.length,beforeDemo);assert.equal(dbRead("select to_jsonb(count(*)) from crm_requests where created_by=:'manager'",{manager}),0);await ownerDemo.close();
  await managerPhone.getByRole('button',{name:'Новая заявка',exact:true}).click();
  assert.equal(await managerPhone.locator('[aria-required=true]').count(),4);assert.equal(await managerPhone.locator('#fg').count(),0);
  await managerPhone.getByRole('button',{name:'Из сообщения',exact:true}).click();await managerPhone.locator('#lt').fill('Меня зовут Ирина. Ищу Toyota Camry до 2 млн рублей.');await managerPhone.locator('#fn').fill('Имя от менеджера');await managerPhone.getByRole('button',{name:'Заполнить пустые поля по тексту'}).click();await managerPhone.waitForFunction(()=>document.querySelector('#fb')?.value==='2000000');assert.equal(await managerPhone.locator('#fn').inputValue(),'Имя от менеджера');assert.equal(await managerPhone.locator('#fm').inputValue(),'Toyota Camry');
@@ -467,6 +468,31 @@ const shot=(page,file)=>artifacts?page.screenshot({path:path.join(artifacts,file
  console.log('PASS unanswered price: one question, stable draft, skip without publication, later correction and explicit send');
  console.log('PASS supplier Range Rover: approximate month, complete costs, optional ETA and single publication');
  console.log('PASS video request: long catalog model and trim, stated name, missing phone, budget, edited filters and a single supplier');
+ const catalogManager=manager+55;
+ sql("insert into app_users(tg_id,name,role,company_id) values(:'id','Илья','manager',:'company')",{id:catalogManager,company},true);
+ sql(`insert into crm_requests(company_id,created_by,assigned_to,client_name,phone,model,budget,consent_at,status,updated_at)
+ select :'company',:'id',:'id',v.client,'7999000000'||v.pos,v.model,2500000,now(),v.status,now()-v.pos*interval '1 hour' from
+ (values (1,'Виктор','BMW X6','won'),(2,'Андрей Семёнов','Land Rover Range Rover','search'),(3,'Алексей','Toyota Camry','search'),
+ (4,'Марина','Volvo XC90','search'),(5,'Екатерина','Mercedes-Benz GLC','search'),(6,'Иван','Kia Sorento','search'),
+ (7,'Антон','BMW X5','search'),(8,'Ирина','Toyota RAV4','search'),(9,'Павел','Hyundai Tucson','search')) v(pos,client,model,status)`,{id:catalogManager,company},true);
+ if(process.env.MANAGER_BEFORE){const before=await pageAt(process.env.MANAGER_BEFORE,catalogManager,phone);await before.goto(home);await before.getByText('BMW X6',{exact:true}).waitFor();await shot(before,'requests-before.png');await before.close();}
+ const compact=await pageAt(root,catalogManager,phone);await compact.goto(home);await compact.getByText('BMW X6',{exact:true}).waitFor();
+ assert.equal(await compact.locator('.request-item').count(),9);assert.equal(await compact.locator('.work-switch').count(),0);
+ await shot(compact,'requests-after.png');
+ const search=compact.getByRole('searchbox',{name:'Найти запрос'});
+ await search.fill('8 (999) 000-00-02');assert.equal(await compact.locator('.request-item').count(),1);
+ await compact.getByRole('button',{name:/Land Rover Range Rover/}).click();await compact.getByRole('heading',{name:'Land Rover Range Rover',exact:true}).waitFor();
+ await compact.getByRole('button',{name:'Назад',exact:true}).click();assert.equal(await search.inputValue(),'8 (999) 000-00-02');
+ await search.fill('');await compact.locator('#requestStatus').selectOption('won');assert.equal(await compact.locator('.request-item').count(),1);
+ await compact.getByRole('button',{name:'Обновить список'}).click();await compact.getByRole('button',{name:/BMW X6/}).waitFor();
+ await compact.setViewportSize({width:320,height:640});assert(await compact.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ // A status and phone query must reach a match beyond the initial 100-row page.
+ sql(`insert into crm_requests(company_id,created_by,assigned_to,client_name,phone,model,budget,consent_at)
+ select :'company',:'id',:'id','Клиент','7888'||lpad(n::text,7,'0'),'Авто '||n,1000000,now() from generate_series(1,105) n`,{id:catalogManager,company},true);
+ await compact.reload();await compact.locator('#requestStatus').selectOption('won');await search.fill('Виктор');
+ await compact.getByRole('button',{name:/BMW X6/}).click();await compact.getByRole('heading',{name:'BMW X6',exact:true}).waitFor();
+ await compact.close();
+ console.log('PASS compact manager list: search, dates, status, selected request, narrow layout and search beyond page one');
  await desk.locator('tr[data-action="user"][data-id="'+manager+'"]').click();await desk.locator('#userActive').uncheck();await desk.locator('#userForm button[type=submit]').click();
  await desk.getByRole('table').getByText('Выключен',{exact:true}).waitFor();await managerDesk.reload();await managerDesk.locator('#loginCode').waitFor();
  for(const p of [desk,page,managerPhone,supplierMini])assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Horizontal overflow '+p.url());

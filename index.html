@@ -263,6 +263,44 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .client-row{display:flex;align-items:center;border-bottom:1px solid var(--border-soft)}.client-row:last-child{border:0}.client-row{background:var(--card)}.client-row>.li{flex:1;min-width:0;border:0;border-radius:0;background:transparent}.client-call{display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px;color:var(--primary);text-decoration:none;font-size:11px}.client-call[aria-disabled=true]{pointer-events:none;opacity:.4}.required{color:var(--destructive)}.call-result{color:var(--success);font-weight:600}
 .client-history{list-style:none;margin:0;padding:0}.client-history li{padding:14px 0;border-bottom:1px solid var(--border-soft);display:flex;flex-direction:column;gap:6px}.client-history li:last-child{border:0}.client-history p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .supplier-inbox h2{margin:0}.supplier-inbox .sup-sort{display:flex;align-items:center;justify-content:space-between;gap:12px}.sup-sort select{padding:9px;border-radius:8px;font:inherit;max-width:65%}.supplier-inbox .sup-request{text-align:left;width:100%;font:inherit;color:inherit;cursor:pointer}.supplier-inbox .sup-request:focus-visible{outline:2px solid var(--primary)}.supplier-inbox .sup-back{align-self:flex-start}.sup-msg{max-width:94%;align-self:flex-start;overflow-wrap:anywhere}.sup-msg.mine{align-self:flex-end;background:var(--primary-soft,#e3edf8)}.sup-msg small{color:var(--muted-foreground)}.sup-msg blockquote{margin:0;padding:5px 10px;border-left:3px solid #6c849d;white-space:pre-wrap}.sup-words{white-space:pre-wrap}
+/* Working request list in the manager's mini app */
+.requests-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 14px 8px;flex:none}
+.requests-head h1{margin:0;font-size:24px;line-height:1.15;letter-spacing:-.03em}
+.requests-head .request-role{margin:0;color:var(--muted-foreground);font:inherit;font-size:12px}
+.requests-head button.request-role{padding:0;text-align:left;background:none;border:0;color:var(--foreground);cursor:pointer}
+.requests-head button.request-role small{display:flex;align-items:center;gap:4px;color:var(--muted-foreground);font-size:12px}
+.requests-head button.request-role{min-height:44px}
+.requests-head button.request-role b{display:block;font-size:24px;line-height:1.15;letter-spacing:-.03em}
+.requests-head button.request-role .i{width:12px;height:12px}
+.requests-head .btn{min-height:44px;gap:5px;padding:0 12px;border-radius:10px;font-size:14px}
+.manager-list{gap:0;padding:0 12px 16px}
+.manager-search{display:flex;align-items:center;gap:6px}
+.manager-search label,.manager-search .ib{background:var(--card);border:1px solid var(--border-soft);border-radius:10px;color:var(--muted-foreground)}
+.manager-search label{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:0 10px}
+.manager-search input{min-width:0;width:100%;height:42px;border:0;background:transparent;font:inherit;font-size:16px;color:var(--foreground)}
+.manager-search input::placeholder{font-size:14px;color:var(--muted-foreground)}
+.manager-search .ib{width:44px;height:44px}
+.manager-filters,.request-line{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.manager-filters label{display:inline-flex;align-items:center;min-width:0;gap:4px;color:var(--muted-foreground);position:relative}
+.manager-filters label .i{width:15px;height:15px}
+.manager-filters label .i:last-child{width:12px;position:absolute;right:1px;pointer-events:none}
+.manager-filters select{appearance:none;min-height:44px;min-width:0;padding:0 17px 0 0;background:transparent;border:0;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.manager-filters select:focus-visible{outline:2px solid var(--primary)}
+.manager-items{display:grid;overflow:hidden;border-radius:12px;background:var(--card)}
+.request-item{display:grid;gap:4px;width:100%;padding:11px 12px;text-align:left;border:0;background:var(--card);font:inherit;color:inherit;cursor:pointer}
+.request-item+.request-item{border-top:1px solid var(--border-soft)}
+.request-item:is(:hover,[aria-current="true"]){background:var(--accent-soft)}
+.request-item:focus-visible{outline-offset:-2px}
+.request-line{align-items:baseline}
+.request-line strong{font-size:16px;line-height:1.25;overflow-wrap:anywhere}
+.request-line time,.request-stage{font-size:12px;white-space:nowrap}
+.request-line time,.request-person{color:var(--muted-foreground)}
+.request-person{font-size:13px;overflow-wrap:anywhere}
+.request-stage{display:inline-flex;align-items:center;gap:4px;font-weight:600;color:var(--primary-hover)}
+.request-stage::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+.request-stage.think{color:var(--warning)}.request-stage.lost{color:var(--destructive)}.request-stage.won{color:var(--success)}
+.manager-list .list-note{padding:14px;background:var(--card);border-radius:10px;margin:0}
+.manager-list .list-more{margin-top:8px}
 </style>
 </head>
 <body>
@@ -273,6 +311,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 
 /* ---------- иконки ---------- */
 var P = {
+  sort: '<path d="M5 4v15m-3-3 3 3 3-3M11 6h10M11 11h7M11 16h4"/>',
   back: '<path d="m15 18-6-6 6-6"/>', next: '<path d="m9 18 6-6-6-6"/>', down: '<path d="m6 9 6 6 6-6"/>',
   pencil: '<path d="m4 16-1 5 5-1L20 8l-4-4L4 16Zm10-10 4 4"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
@@ -636,8 +675,81 @@ function cellsHtml() {
 }
 
 function visibleRequests() { return REQS.filter(function (r) { return !online() || (S.showExamples ? !r.custom : !!r.custom); }); }
-function exampleSwitch() { return online() ? '<div class="work-switch"><button data-a="examples" data-v="work" class="'+(!S.showExamples?'on':'')+'">Рабочие заявки</button><button data-a="examples" data-v="demo" class="'+(S.showExamples?'on':'')+'">Примеры</button></div>'+(S.showExamples?'<p class="cm">В примере Toyota Camry можно пройти путь поставщика и менеджера.</p><button class="btn white" data-a="exampleSupplier">Попробовать ответ поставщика</button>':'') : ''; }
+function exampleSwitch() { return online() && S.role!=='manager' ? '<div class="work-switch"><button data-a="examples" data-v="work" class="'+(!S.showExamples?'on':'')+'">Рабочие заявки</button><button data-a="examples" data-v="demo" class="'+(S.showExamples?'on':'')+'">Примеры</button></div>'+(S.showExamples?'<p class="cm">В примере Toyota Camry можно пройти путь поставщика и менеджера.</p><button class="btn white" data-a="exampleSupplier">Попробовать ответ поставщика</button>':'') : ''; }
+function managerListActive(){return online() && S.role==='manager';}
+function managerSearchTerm(){
+  const q=S.searchQuery.trim();
+  if(!/^[+\d()\s-]+$/.test(q))return q;
+  const digits=q.replace(/\D/g,'');
+  return digits.length===11 && digits[0]==='8'?'7'+digits.slice(1):digits;
+}
+function managerListHead(hasBack){
+  const role='<small>Кабинет менеджера'+(isAdmin()?ic('down'):'')+'</small>';
+  const title=isAdmin()?'<button class="request-role" aria-label="Выбрать кабинет" data-a="cabinets">'+role+'<b>Запросы</b></button>':'<div><p class="request-role">Кабинет менеджера</p><h1>Запросы</h1></div>';
+  return '<header class="requests-head">'+(hasBack?'<button class="ib" aria-label="Назад" data-a="back">'+ic('back')+'</button>':'')+title+
+    '<button class="btn b-pri b-sm" data-a="goLead">'+ic('plus','i-s')+'Новая заявка</button></header>';
+}
+function managerRequestRow(key,model,client,manager,status,date){
+  const state=CST[status]?status:'search';
+  return '<button class="request-item" data-a="openRequest" data-v="'+esc(key)+'"'+(S.screen==='request' && S.requestKey===key?' aria-current="true"':'')+'>'+
+    '<span class="request-line"><strong>'+esc(model)+'</strong><time>'+esc(date)+'</time></span>'+
+    '<span class="request-line"><span class="request-person">'+esc(client)+' · '+esc(manager&&manager!=='Без ответственного'?'менеджер '+manager:'без ответственного')+'</span>'+
+    '<span class="request-stage '+state+'">'+esc(CST[state][0])+'</span></span></button>';
+}
+function managerRows(){
+  const q=managerSearchTerm().toLowerCase(),matched=S.managerMatches;
+  let items,more=false;
+  if(matched){
+    items=matched.rows.map(row=>managerRequestRow(crmKey(row.id),row.model,row.client_name,row.assigned_name,row.status,crmRequestDate(row))).join('');
+    more=matched.rows.length<matched.total;
+  }else{
+    const records=visibleRequests().filter(r=>r.custom&&!r.searchOnly);
+    items=records.filter(r=>{
+      const cl=S.cls[r.key];
+      return (S.listFilter==='all'||cl.status===S.listFilter) && (!q||[r.title,cl.name,cl.phone].some(v=>String(v||'').toLowerCase().includes(q)));
+    }).map(r=>managerRequestRow(r.key,r.title,S.cls[r.key].name,r.mgr,S.cls[r.key].status,r.when)).join('');
+    more=(S.crmPage+1)*100<S.crmTotal;
+  }
+  const note=matched?.error || (matched?.busy?'Ищем заявки…':!items?(q||S.listFilter!=='all'?'Заявок не найдено':'Заявок пока нет'):'');
+  return (items?'<div class="manager-items">'+items+'</div>':'')+(note?'<p class="list-note cm" role="status">'+esc(note)+'</p>':'')+
+    (more&&!matched?.busy?'<button class="btn white list-more" data-a="'+(matched?'moreMatches':'moreCrm')+'">Показать ещё</button>':'');
+}
+var matchTimer,matchGeneration=0;
+function updateManagerMatches(more=false){
+  clearTimeout(matchTimer);
+  const generation=++matchGeneration,query=managerSearchTerm(),status=S.listFilter==='all'?'':S.listFilter;
+  const page=more?(S.managerMatches?.page??-1)+1:0;
+  const previous=more?S.managerMatches.rows:[];
+  const remote=managerListActive() && (query||status) && (S.crmPage+1)*100<S.crmTotal;
+  S.managerMatches=remote?{rows:previous,total:0,page,busy:true}:null;
+  function display(){const el=document.getElementById('managerRows');if(el)el.innerHTML=managerRows();}
+  display();
+  if(!remote)return;
+  matchTimer=setTimeout(async function(){
+    try{
+      const j=await call('crm.list',{query,status,sort:S.crmSort,page});
+      if(generation!==matchGeneration)return;
+      S.managerMatches={rows:previous.concat(j.requests),total:j.total,page};
+    }catch(e){if(generation!==matchGeneration)return;S.managerMatches={rows:previous,total:0,page,error:errText(e)};}
+    display();
+  },more?0:180);
+}
+function vManagerList(){
+  const records=visibleRequests().filter(r=>!r.searchOnly),counts={all:records.length};
+  for(const r of records){const status=S.cls[r.key].status;counts[status]=(counts[status]||0)+1;}
+  const options=[['all','Все статусы'],...Object.entries(CST).map(([id,label])=>[id,label[0]])].map(([id,label])=>{
+    const count=S.crmTotal>records.length?(S.crmSummary?.[id==='all'?'total':id]??counts[id]):counts[id];
+    return '<option value="'+id+'"'+(id===S.listFilter?' selected':'')+'>'+label+' · '+(count||0)+'</option>';
+  }).join('');
+  return '<div class="scroll manager-list" data-k="list"><div class="manager-search"><label>'+ic('search','i-s')+
+    '<input id="requestSearch" data-in="searchQuery" type="search" aria-label="Найти запрос" maxlength="200" value="'+esc(S.searchQuery)+'" placeholder="Модель, клиент или телефон"></label>'+
+    '<button class="ib" aria-label="Обновить список" data-a="refreshCrm"'+(S.crmBusy?' disabled':'')+'>'+ic('undo','i-s')+'</button></div>'+
+    '<div class="manager-filters"><label>'+ic('sliders')+'<select id="requestStatus" aria-label="Статус заявки">'+options+'</select>'+ic('down')+'</label>'+
+    '<label>'+ic('sort')+'<select id="requestSort" aria-label="Сортировка заявок"><option value="updated"'+(S.crmSort==='updated'?' selected':'')+'>По обновлению</option><option value="created"'+(S.crmSort==='created'?' selected':'')+'>По созданию</option></select>'+ic('down')+'</label></div>'+
+    '<div id="managerRows">'+managerRows()+'</div></div>';
+}
 function vList() {
+  if(managerListActive())return vManagerList();
   var owner = S.role === 'owner';
   var cnt = function (f) { return visibleRequests().filter(function (r) { return f === 'all' || S.cls[r.key].status === f; }).length; };
   var pills = [['all', 'Все'], ['search', 'Подбор'], ['think', 'Предложение'], ['lost', 'Отказ'], ['won', 'Заказ']].map(function (f) {
@@ -1049,7 +1161,7 @@ function vCabinets() {
     ['supplier', 'Поставщик', 'Пример получения запроса и ответа с вариантом', 'box'],
     ['admin', 'Администратор', 'Пользователи и управление доступами', 'key']
   ];
-  return '<div class="scroll"><button class="btn b-pri" data-a="go" data-v="desktopLogin">CRM и админка на компьютере</button><div class="card"><b>Ваш доступ · Администратор</b><p class="cm">Откройте рабочие заявки или управление доступом. Учебные примеры вынесены в отдельный режим внутри списка.</p></div>' + options.map(function (r) {
+  return '<div class="scroll"><button class="btn b-pri" data-a="go" data-v="desktopLogin">CRM и админка на компьютере</button><div class="card"><b>Ваш доступ · Администратор</b><p class="cm">Откройте рабочие заявки или управление доступом.</p></div>' + options.map(function (r) {
     return '<button class="card" style="border:0;text-align:left;font:inherit;cursor:pointer" data-a="viewCabinet" data-v="' + r[0] + '"><span class="row sb"><span class="row">' + ic(r[3]) + '<b>' + r[1] + '</b></span>' + ic('next') + '</span><span class="cm">' + r[2] + '</span></button>';
   }).join('') + (online()?'':'<div class="card"><b>Как проходит подбор</b><p class="cm">Лид → запрос → склад, поставщики и рынок → сравнение → цена и подтверждение → текст или КП → обратная связь.</p><span class="cm">CRM сохраняет заявки и варианты на сервере. Ответы поставщиков и состояние подключённых источников видны в рабочей заявке в разделе «Поставщики и КП».</span></div>')+'</div>';
 }
@@ -1257,6 +1369,7 @@ var VIEWS = {work:function(){return miniWork?miniWork.html():'<div class="scroll
 
 /* ---------- рендер ---------- */
 function header(screen, hasBack) {
+  if(screen==='list'&&managerListActive())return managerListHead(hasBack);
   var owner = S.role === 'owner';
   var m = META[screen] || ['', ''];
   if(screen==='calls')m=['Обзвон','Группы по заявкам'];if(screen==='callgroup')m=['Обзвон заявки','Проверка вариантов'];if(screen==='demoCalls')m=['Учебный обзвон','Toyota Camry'];
@@ -1399,6 +1512,7 @@ var A = {
   viewCabinet: function (v) {
     if (!isAdmin() || !ROLES[v]) return;
     if (!online()) S.demoAdmin = true;
+    clearTimeout(matchTimer);++matchGeneration;S.managerMatches=null;S.searchQuery='';S.listFilter='all';
     S.role = v;if(v==='supplier')S.supStep=0;S.showExamples = false; S.stack = []; S.screen = v==='admin'?'access':homeOf(v); render();if(v==='admin'&&online())refreshUsers().then(render).catch(e=>say(errText(e)));
   },
   role: function (v) { set({ role: v, loginStep: 0 }); },
@@ -1420,6 +1534,7 @@ var A = {
   openSupplier: function () { set({ screen: 'supplier', stack: [], supStep: 0 }); },
   toLogin: function () { if (online()) return A.logoutAll(); S.me = null; S.demoAdmin = false; set({ screen: 'login', stack: [], loginStep: 0, code: '' }); },
   logoutAll: function () { if (online()) { if (TG.close) TG.close(); else say('Закройте приложение крестиком в Telegram'); return; } S.me = null; S.demoAdmin = false; set({ screen: 'login', stack: [], loginStep: 0, code: '' }); },
+  moreMatches: function () { updateManagerMatches(true); },
   filter: function (v) { set({ listFilter: v }); },
   clFilter: function (v) { set({ clFilter: v }); },
   openCard: function () { if (isWide()) set({ screen: 'card', stack: ['list'] }); else go('card'); },
@@ -1653,7 +1768,7 @@ app.addEventListener('submit',async function(event){
  try{if(await window.PodborLots.saveCall(form,S.callListings,r.crmId,call)){await loadCallGroup();say('Звонок сохранён');}}catch(e){say(errText(e));}finally{S.callSaving=false;button.disabled=false;}
 });
 app.addEventListener('click',function(e){var link=e.target.closest('[data-customer-call]');if(!link)return;if(S.crmStatusBusy||link.getAttribute('aria-disabled')==='true'){e.preventDefault();return}var key=link.dataset.customerCall;if(!clientRequest(key)||!clientRequest(key).crmId){say('История звонков доступна в рабочих заявках CRM');return}var opening=S.screen==='clientRecord'&&S.clientKey===key?loadClientRecord(key):A.openClient(key);opening.then(function(){if(S.clientError||S.clientKey!==key||S.clientBusy||S.screen!=='clientRecord')return;scrollPositions['status:'+key]=0;A.openStatus(key);S.contactMode=true;S.contactToken=crypto.randomUUID();S.contactResult='';S.contactNote='';S.contactNext='';S.contactError='';render();});});
-app.addEventListener('change', function (e) { if(e.target.id==='supplierSort'){supplierView.sort=e.target.value;loadSupplier(null,0);return;} if(e.target.id==='requestSort'){S.crmSort=e.target.value==='created'?'created':'updated';loadCrmRequests().then(render).catch(err=>say(errText(err)));return;} if (e.target.id === 'letterhead') uploadLetterhead(e.target.files && e.target.files[0]); });
+app.addEventListener('change', function (e) { if(e.target.id==='supplierSort'){supplierView.sort=e.target.value;loadSupplier(null,0);return;} if(e.target.id==='requestStatus'){S.listFilter=e.target.value;updateManagerMatches();return;} if(e.target.id==='requestSort'){S.crmSort=e.target.value==='created'?'created':'updated';loadCrmRequests().then(render).catch(err=>say(errText(err)));return;} if (e.target.id === 'letterhead') uploadLetterhead(e.target.files && e.target.files[0]); });
 app.addEventListener('vehicle-picked',function(e){if(e.target.id==='fm'){S.fCatalogModel=e.target.value;S.fBrand=e.detail.make;if(document.getElementById('fbrand'))document.getElementById('fbrand').value=S.fBrand;}});
 app.addEventListener('input', function (e) {
   if(e.target.id==='fm'&&S.fCatalogModel&&e.target.value!==S.fCatalogModel){S.fBrand='';S.fCatalogModel='';if(document.getElementById('fbrand'))document.getElementById('fbrand').value='';}
@@ -1673,7 +1788,7 @@ app.addEventListener('input', function (e) {
     document.getElementById('confirmBtn').className = 'fab ' + (S.code.length === 6 ? 'on' : 'off');
     if (S.code.length === 6) later(function () { set({ screen: homeOf(S.role), stack: [], loginStep: 0, code: '' }); }, 350);
   } else if(k==='fPhone'){var end=t.selectionStart===t.value.length;S.fPhone=formatClientPhone(t.value);t.value=S.fPhone;if(end)t.setSelectionRange(t.value.length,t.value.length);
-  } else if (k === 'searchQuery') { S.searchQuery = t.value; var caret = t.selectionStart; render(); var search = document.getElementById('requestSearch'); if (search) { search.focus(); search.setSelectionRange(caret, caret); }
+  } else if (k === 'searchQuery') { S.searchQuery = t.value; if(managerListActive()){updateManagerMatches();return;} var caret = t.selectionStart; render(); var search = document.getElementById('requestSearch'); if (search) { search.focus(); search.setSelectionRange(caret, caret); }
   } else if (k.indexOf('dealer.') === 0) { S.dealer[k.slice(7)] = t.value; saveDemoSettings();
   } else if (k === 'price') {
     var digits = t.value.replace(/\D/g, '');
@@ -1802,15 +1917,22 @@ A.loadRealOptions = function (requestId) {
   var states=call('workflow.delivery',{request_id:requestId}).then(function(j){if(ticket===S.realOptionsTicket){S.realDelivery=j;S.realDeliveryError=false;}}).catch(function(){if(ticket===S.realOptionsTicket){S.realDelivery=null;S.realDeliveryError=true;}});return Promise.all([states,call('backend.request.get', { request_id: requestId }).then(function (j) { if (S.screen !== 'request' || ticket !== S.realOptionsTicket) return; var r = REQS.filter(function (r) { return r.key === S.requestKey; })[0]; if (!r || r.crmId !== requestId) return; S.realRequestId = requestId; S.realOptions = j.options || []; S.realOffers=j.offers||[]; }).catch(function (e) { if(S.realRequestId === requestId && ticket === S.realOptionsTicket){S.realOptionsError = true; say(errText(e));} })]).then(function () { if(S.realRequestId === requestId && ticket === S.realOptionsTicket){S.realOptionsLoading = false; render();} });
 };
 var openCrmRequest = A.openRequest;
-A.openRequest = function (key) { openCrmRequest(key); var r = REQS.filter(function (r) { return r.key === key; })[0]; if (r && r.crmId && online()) return A.loadRealOptions(r.crmId); };
+A.openRequest = function (key) {
+  const match=managerListActive() && S.managerMatches?.rows.find(row=>crmKey(row.id)===key);
+  if(match && !REQS.some(r=>r.key===key)){mergeCrmRequest(match);REQS.find(r=>r.key===key).searchOnly=true;}
+  openCrmRequest(key); var r = REQS.filter(function (r) { return r.key === key; })[0]; if (r && r.crmId && online()) return A.loadRealOptions(r.crmId); };
 
 /* Shared CRM records are authoritative on the server, separate from personal demo state. */
 function crmKey(id) { return 'local-crm-' + id; }
+function crmRequestDate(row){
+  const value=S.crmSort==='created'?row.created_at:row.updated_at;
+  return value?new Date(value).toLocaleDateString('ru-RU',{day:'numeric',month:'short'}):'';
+}
 function mergeCrmRequest(row) {
   var key = crmKey(row.id), old = REQS.filter(function (r) { return r.key === key; })[0];
   var request = { key: key, custom: true, crmId: row.id, crmVersion: row.version, title: row.model, budget: Number(row.budget), generation: row.generation, years: row.years, mileage: row.mileage == null ? '' : row.mileage, spec: row.spec, sourceText: row.source_text,
     mgr: row.assigned_name || (old && String(old.assignedTo)===String(row.assigned_to) ? old.mgr : '') || (String(row.assigned_to) === String(S.me && S.me.id) ? S.me.name : row.assigned_to ? 'ID ' + row.assigned_to : 'Без ответственного'), assignedTo: row.assigned_to, nextContactAt: row.next_contact_at,
-    when: new Date(S.crmSort==='created'?row.created_at:row.updated_at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }), search: ['заявка CRM', 'info'] };
+    searchOnly:old?.searchOnly||false, when: crmRequestDate(row), search: ['заявка CRM', 'info'] };
   S.cls[key] = { name: row.client_name, phone: row.phone, car: row.model, status: row.status, reasons: row.reasons || [], main: row.main_reason || '', note: row.note || '', city: row.city, payment: row.payment, legal: row.legal, purchaseTime: row.purchase_time, consentAt: row.consent_at };
   if (old) REQS = REQS.map(function (r) { return r.key === key ? request : r; }); else REQS.unshift(request);
   return key;
@@ -1829,10 +1951,12 @@ function loadCrmRequests(more) {
     }
     const batch=(j.requests || []).map(mergeCrmRequest);
     const fetched=new Set(batch), byKey=new Map(REQS.map(r=>[r.key,r]));
+    for(const key of batch)byKey.get(key).searchOnly=false;
     const retained=REQS.filter(r=>r.crmId && !fetched.has(r.key));
     REQS=retained.concat(batch.map(key=>byKey.get(key)),REQS.filter(r=>!r.crmId));
     S.companyReasons=j.loss_reasons||['Другое'];
-    S.crmPage = page; S.crmTotal = j.total || 0;
+    S.crmPage = page; S.crmTotal = j.total || 0; S.crmSummary=j.summary;
+    if(managerListActive())updateManagerMatches();
   });
 }
 function vDesktopLogin() {
